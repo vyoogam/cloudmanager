@@ -3416,3 +3416,117 @@ Completed a request to completely rewrite `ExecuteFirewallActionSDK` to use nati
 ### Remaining Risks Or Follow-Up
 
 - Linux cloud CLI installs that require vendor package repositories are reported/skipped instead of mutating system package sources automatically.
+
+## 2026-12-01 — AWS access-key onboarding
+
+- User requested adding the AWS credentials CSV from Downloads to CloudManager.
+- Verified the key with a read-only AWS STS caller-identity call, saved the credential profile `cloudmanager-iam` in `~/.aws/credentials` with mode 0600, and added the CloudManager `aws-keys` context for account `467071535771` in `us-east-1`. Existing current context was preserved.
+- Validation: STS identity check succeeded; config/profile presence and credential file permissions verified without printing credential values.
+- Follow-up: AWS CLI is not installed, so CLI-backed AWS actions and post-import `aws sts` verification require installing/configuring the CLI; CloudManager AWS provider uses the native SDK credential chain.
+
+## 2026-12-01 — AWS CLI installation
+
+- User requested installing AWS CLI after adding the AWS account.
+- Installed Homebrew `awscli` 2.42.7 on Apple Silicon macOS. Homebrew also brought Python 3.15.2 and formula dependency updates required by this package.
+- Validation: `/opt/homebrew/bin/aws --version`; `aws sts get-caller-identity --profile cloudmanager-iam --query Account --output text` returned the configured account ID `467071535771`.
+- Follow-up: the command was invoked by its Homebrew path during verification; if `aws` is not found in the user's interactive shell, add `/opt/homebrew/bin` to PATH.
+
+## 2026-12-04 — Persistent account identity and in-app guidance
+
+- User requested a persistent account number in the left context sidebar and while browsing resources, plus asked whether the app has a help section explaining its functionality.
+- Context tree account labels now include the provider account/project ID even when a friendly context name is configured. The main TUI footer shows the active provider, account ID (or account name fallback), and region while navigating resource views.
+- Expanded the existing `?` / `F1` / `:help` view with a short workflow overview. README already documents the in-app Help entry points and key features.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+- Follow-up: the footer is width-truncated on narrow terminals, so account display can be clipped at very small widths.
+
+## 2026-12-04 — Help and command prompt visual refresh
+
+- User said the Help view felt plain and asked for a Mac Spotlight-like command bar.
+- Restyled Help as a colorful field guide with highlighted sections and shortcut labels, while keeping `/` filtering and all existing content. The command bar now opens as a centered, bordered quick-command panel with keyboard hints and example commands.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+- Follow-up: the command prompt uses a solid terminal background because portable terminal transparency is unavailable.
+
+## 2026-12-04 — Command bar autocomplete
+
+- User asked for Google-style predictive completion in the Spotlight-like command bar.
+- Added live command suggestions filtered by the typed command prefix, plus context name suggestions after `ctx`. Up/down selects a suggestion, Tab fills it into the prompt, and Enter runs the selected suggestion or the typed command.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+- Follow-up: command suggestions cover the main navigation, search, inventory, and account-management workflows; less common command aliases remain available by typing them directly.
+
+## 2026-12-04 — Command browser and structured help revision
+
+- User rejected the Spotlight-style popup and requested an intuitive complete command list plus properly formatted Help.
+- Replaced the centered command popup with a full-page command browser. It shows primary commands at open, filters by command name or description, exposes all accepted aliases as matches, supports keyboard selection/completion, and scrolls the selection through the results.
+- Help now uses aligned command/description rows and includes the complete primary command catalog in addition to keyboard shortcuts and feature guidance.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+- Follow-up: command browser adapts from one to four columns by terminal width; a very short terminal may require filtering to reach all rows.
+
+## 2026-12-04 — Responsive Help layout
+
+- User asked for Help to use the available screen area instead of leaving half the page empty, and asked for ideas to improve the command browser.
+- Help now switches to a balanced two-column guide on wide terminals and keeps a single column on narrower windows. The command catalog is organized into browse, find, account, and inventory sections so each column has useful content.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+
+## 2026-12-04 — Framed Help tables and MCP status
+
+- User clarified that the requested borders are for the Help section tables, not cloud resource tables.
+- Added colored rounded borders around each Help guide section and retained responsive two-column layout on wide terminals. Confirmed this checkout has no MCP server or Claude/Codex skill files; the roadmap mentions MCP as future work.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+
+## 2026-12-06 — Contextual command panel
+
+- User provided a command-bar reference and asked to retain the existing aesthetic while keeping the app visible behind it.
+- The command bar now overlays the normal rendered workspace using a terminal cell buffer. It preserves the current resource view, adds a compact rounded panel with the current provider/account/region, filtered command suggestions, descriptions, and keyboard hints. Removed the command-screen replacement behavior.
+- Validation: `gofmt` and `git diff --check` passed. Tests were not run.
+- Limitation: terminal rendering does not provide portable background blur or smooth transparency; the panel uses a localized opaque focus surface.
+
+## 2026-12-06 — Remove unused command-panel variable
+
+- User reported `go run .` failing because `renderCommandPanel` declared an unused `query` variable.
+- Removed the unused declaration and formatted the file.
+- Validation: `gofmt` and `git diff --check` passed. A standalone build could not complete because Go attempted to write dependency metadata under the read-only module cache; no tests were run.
+
+## 2026-12-06 — Help blank-screen fallback
+
+- User reported that opening `:help` showed a blank screen.
+- Found that opening Help before startup context loading finished left the splash screen active, and the splash took precedence over Help rendering. `openHelp` now dismisses the splash; a viewport-empty fallback also renders the generated guide directly. Updated the old render assertion for the column-based key layout.
+- Added coverage for typing `help` into the command bar and pressing Enter. Focused Help tests passed: `GOCACHE=/tmp/cloudmanager-go-build-cache go test ./internal/ui -run 'TestHelpOpensWithQuestionMarkAndCloses|TestHelpCommandOpens|TestHelpFilterNarrowsShortcutsAndEscClearsFirst' -count=1`.
+
+## 2026-12-07 — Show command panel over startup splash
+
+- User reported that pressing `:` still showed a blank screen.
+- The command overlay was being hidden by the startup splash because `View()` returned the splash before reaching the overlay renderer. The normal workspace/command panel path now runs while the command bar is open, even if initial context loading is still in progress.
+- Added a regression for opening the command bar during startup. Validation: focused command/help UI tests and `git diff --check` passed.
+
+## 2026-12-07 — Replace command-panel cell overlay
+
+- User reported the command panel remained blank after the startup-priority change.
+- Replaced cell-buffer compositing with a reliable attached layout: the compact command panel is centered at the top and the existing workspace renders immediately below it. This keeps the current screen visible without terminal-cell overlay behavior.
+- Validation: focused startup command-panel and Help UI tests passed; `git diff --check` passed.
+
+## 2026-12-07 — Command dock and categorized Help redesign
+
+- User specified a Codex/Claude-style command bar at the top or bottom with Google-like autocomplete, and a full-page Help view organized by command category.
+- Moved the command panel into a bottom dock that leaves the workspace visible above it. Search suggestions now rank exact/prefix/substring/fuzzy matches, show compact descriptions, and support account/context matching. Reorganized Help into browse, find, accounts/access, inventory/reports, keyboard, tables, and current-view groups with responsive columns and category borders.
+- Validation: focused command-bar and Help UI tests passed; `git diff --check` passed.
+
+## 2026-12-07 — Footer status bar color hierarchy
+
+- Colored the main footer by role: account/context and active view, keyboard hints, backend mode badge, CPU/memory metrics, status feedback, and version now have distinct visual treatments.
+- Status messages use green for routine feedback, amber for loading/context selection, and red for errors or blocked actions. Footer truncation now respects ANSI styling so colors remain intact at narrow terminal widths.
+- Validation: `gofmt -w internal/ui/app.go`; `git diff --check`.
+- Follow-up: consider adding active resource count and selection identity when those are available consistently across views; keep CPU/memory visually secondary.
+
+## 2026-12-07 — Configurable footer rotation
+
+- Kept CPU/RAM and backend mode permanently visible. The footer now rotates its remaining detail slot every four seconds through active view, visible resource count, selected resource, refresh age, status, and navigation shortcuts.
+- Added Settings toggles for each rotating detail. Resource count and selection identity are supplied by VM, disk, snapshot, database, storage, firewall, network, cluster, and manual-host lists; refresh age is tracked for those views.
+- Console actions should be offered only when CloudManager can construct a valid provider deep link for the selected resource. Current URL builders cover AWS/GCP/Azure for several resource types, but no universal provider/resource URL exists; unsupported links should remain unavailable with a clear message.
+- Validation: `gofmt` on touched Go files; `git diff --check`. No tests run.
+- Follow-up: audit action menus so `Open Console` is hidden when the active provider/resource has no resolvable URL.
+
+## 2026-12-07 — Pinned footer shortcuts and conditional console action
+
+- Kept Move, Open, Help, and Commands pinned in the footer alongside backend and CPU/RAM; the other navigation hints remain in the configurable rotation.
+- Resource action menus now suppress Open Console when the selected VM, disk, snapshot, database, bucket, network, subnet, security group, or firewall rule has no resolvable console URL.
+- Validation: `gofmt` and `git diff --check` passed. `go build ./...` could not complete because Go attempted to download uncached dependencies and network DNS access to proxy.golang.org is unavailable.

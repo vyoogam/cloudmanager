@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/table"
@@ -66,6 +67,7 @@ type ClustersView struct {
 	sortColumn     string
 	sortAsc        bool
 	sortHeader     ui.HeaderSortState
+	lastUpdated    time.Time
 }
 
 func New(cfg *config.AppConfig) *ClustersView {
@@ -91,6 +93,19 @@ func New(cfg *config.AppConfig) *ClustersView {
 }
 
 func (v *ClustersView) Title() string { return "Clusters" }
+
+func (v *ClustersView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleRows), RefreshedAt: v.lastUpdated}
+	idx := v.table.Cursor()
+	if idx >= 0 && idx < len(v.visibleRows) {
+		item := v.visibleRows[idx]
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
+}
 func (v *ClustersView) ShortHelp() string {
 	return "↑↓: Navigate • ↑ at top: Columns • Enter: Sort/Actions • r: Refresh"
 }
@@ -190,6 +205,7 @@ func (v *ClustersView) Update(msg tea.Msg) (ui.View, tea.Cmd) {
 		if msg.err != nil {
 			v.statusMsg = fmt.Sprintf("Error: %v", msg.err)
 		} else {
+			v.lastUpdated = time.Now()
 			v.statusMsg = fmt.Sprintf("Loaded %d clusters.", len(v.clustersData))
 			indexCtx := v.activeCtx
 			indexClusters := v.clustersData

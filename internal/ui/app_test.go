@@ -248,7 +248,7 @@ func TestHelpOpensWithQuestionMarkAndCloses(t *testing.T) {
 	}
 
 	rendered := strings.TrimRight(updated.View(), "\n")
-	if !strings.Contains(rendered, "Help") || !strings.Contains(rendered, "Everywhere") || !strings.Contains(rendered, "?: Help") {
+	if !strings.Contains(rendered, "Help") || !strings.Contains(rendered, "Keyboard") || !strings.Contains(rendered, "?") {
 		t.Fatalf("expected help content in render, got:\n%s", rendered)
 	}
 	if !strings.Contains(updated.helpContent(), "Current View") {
@@ -267,18 +267,48 @@ func TestHelpOpensWithQuestionMarkAndCloses(t *testing.T) {
 	}
 }
 
+func TestCommandBarIsVisibleDuringStartupSplash(t *testing.T) {
+	app := NewApp(config.AppConfig{}, "1.0.0", "today")
+	app.width = 100
+	app.height = 24
+
+	model, _ := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{':'}})
+	updated := model.(App)
+	if !updated.showCmdBar {
+		t.Fatal("expected : to open the command panel")
+	}
+	rendered := updated.View()
+	if !strings.Contains(rendered, "CLOUDMANAGER") || !strings.Contains(rendered, ":home") {
+		t.Fatalf("expected command panel over startup workspace, got:\n%s", rendered)
+	}
+}
+
 func TestHelpCommandOpens(t *testing.T) {
 	app := NewApp(config.AppConfig{}, "1.0.0", "today")
 	app.width = 100
 	app.height = 24
 
-	updated, _ := app.handleCommand("help")
+	model, _ := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{':'}})
+	updated := model.(App)
+	for _, char := range "help" {
+		model, _ = updated.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{char}})
+		updated = model.(App)
+	}
+	model, _ = updated.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated = model.(App)
 
 	if !updated.showHelp {
-		t.Fatal("expected :help to open help")
+		t.Fatal("expected command bar :help to open help")
+	}
+	if updated.showSplash {
+		t.Fatal("expected opening Help to dismiss the startup splash")
 	}
 	if !strings.Contains(updated.helpContent(), ":find-all") {
 		t.Fatalf("expected shortcut content in help view, got:\n%s", updated.helpContent())
+	}
+	rendered := updated.View()
+	if !strings.Contains(updated.helpContent(), "Browse resources") || !strings.Contains(rendered, "COMMAND GUIDE") {
+		t.Fatalf("expected :help to render the guide, got:\n%s", rendered)
 	}
 }
 

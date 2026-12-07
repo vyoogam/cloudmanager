@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/table"
@@ -95,6 +96,7 @@ type FirewallsView struct {
 	sortColumn     string
 	sortAsc        bool
 	sortHeader     ui.HeaderSortState
+	lastUpdated    time.Time
 	columnOffset   int
 	canScrollLeft  bool
 	canScrollRight bool
@@ -293,6 +295,7 @@ func (v *FirewallsView) Update(msg tea.Msg) (ui.View, tea.Cmd) {
 			v.visibleGroups = nil
 			v.groups.SetRows([]table.Row{})
 		} else {
+			v.lastUpdated = time.Now()
 			applog.Infof("component=firewalls event=fetch_completed provider=%s account=%s region=%s mode=%s count=%d", v.activeCtx.Provider, v.activeCtx.AccountID, v.activeCtx.Region, strings.ToUpper(v.cfg.Backend), len(msg.groups))
 			sortSecurityGroups(v.groupData, v.sortColumn, v.sortAsc)
 			v.syncVisibleRows()
@@ -351,7 +354,11 @@ func (v *FirewallsView) Render() string {
 
 	switch v.activePane {
 	case paneActions:
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if group, ok := v.selectedGroup(); ok {
+			consoleURL = core.SecurityGroupConsoleURL(v.activeCtx, group)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		bodyWithOverlay := lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay, lipgloss.WithWhitespaceChars(" "))
 		return ui.ClampToWindow(lipgloss.JoinVertical(lipgloss.Left, header, "", bodyWithOverlay), v.width, v.height)
 	case paneDescribe:
@@ -631,6 +638,17 @@ func (v *FirewallsView) selectedGroup() (core.SecurityGroup, bool) {
 		return core.SecurityGroup{}, false
 	}
 	return v.visibleGroups[cursor], true
+}
+
+func (v *FirewallsView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleGroups), RefreshedAt: v.lastUpdated}
+	if item, ok := v.selectedGroup(); ok {
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
 }
 
 func filterSecurityGroups(groups []core.SecurityGroup, query string, filters []string) []core.SecurityGroup {

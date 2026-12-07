@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/table"
@@ -75,6 +76,7 @@ type DatabasesView struct {
 	sortColumn     string
 	sortAsc        bool
 	sortHeader     ui.HeaderSortState
+	lastUpdated    time.Time
 }
 
 func New(cfg *config.AppConfig) *DatabasesView {
@@ -215,6 +217,7 @@ func (v *DatabasesView) Update(msg tea.Msg) (ui.View, tea.Cmd) {
 			v.statusMsg = fmt.Sprintf("Error: %v", msg.err)
 			applog.Errorf("component=databases event=fetch_failed provider=%s account=%s region=%s mode=%s err=%v", v.activeCtx.Provider, v.activeCtx.AccountID, v.activeCtx.Region, strings.ToUpper(v.cfg.Backend), msg.err)
 		} else {
+			v.lastUpdated = time.Now()
 			v.dbData = config.ApplyResourceTagsToDatabases(*v.cfg, v.activeCtx, v.dbData)
 			ready, down, other := databaseStatusCounts(v.dbData)
 			v.statusMsg = fmt.Sprintf("Loaded %d databases (%d ready, %d down, %d other).", len(v.dbData), ready, down, other)
@@ -254,7 +257,11 @@ func (v *DatabasesView) Render() string {
 	case paneDescribe:
 		return ui.ClampToWindow(v.descView.View(), v.width, v.height)
 	case paneActions:
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if db, ok := v.selectedDatabase(); ok {
+			consoleURL = core.DatabaseConsoleURL(v.activeCtx, db)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		bodyWithOverlay := lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay, lipgloss.WithWhitespaceChars(" "))
 		return ui.ClampToWindow(lipgloss.JoinVertical(lipgloss.Left, header, "", bodyWithOverlay), v.width, v.height)
 	case paneTag:
@@ -409,6 +416,17 @@ func (v *DatabasesView) selectedDatabase() (core.Database, bool) {
 		return core.Database{}, false
 	}
 	return v.visibleRows[cursor], true
+}
+
+func (v *DatabasesView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleRows), RefreshedAt: v.lastUpdated}
+	if item, ok := v.selectedDatabase(); ok {
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
 }
 
 func (v *DatabasesView) handleActionKeys(msg tea.KeyMsg) (ui.View, tea.Cmd) {

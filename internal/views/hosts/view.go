@@ -47,6 +47,7 @@ type HostsView struct {
 	sortColumn     string
 	sortAsc        bool
 	sortHeader     ui.HeaderSortState
+	lastUpdated    time.Time
 }
 
 func New(cfg *config.AppConfig) *HostsView {
@@ -73,6 +74,7 @@ func (v *HostsView) Init(ctx core.CloudContext, width, height int, showSidebar b
 	v.width = width
 	v.height = height
 	v.hosts = hostinventory.FromConfig(*v.cfg)
+	v.lastUpdated = time.Now()
 	v.markReachabilityChecking()
 	v.statusMsg = fmt.Sprintf("Loaded %d manual hosts.", len(v.hosts))
 	v.refreshTable()
@@ -491,6 +493,14 @@ func (v *HostsView) selectedHost() (core.ManualHost, bool) {
 		return core.ManualHost{}, false
 	}
 	return v.visibleHosts[idx], true
+}
+
+func (v *HostsView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleHosts), RefreshedAt: v.lastUpdated}
+	if item, ok := v.selectedHost(); ok {
+		info.Selected = item.ID()
+	}
+	return info
 }
 
 func filterHosts(hosts []core.ManualHost, query string) []core.ManualHost {

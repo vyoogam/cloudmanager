@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/table"
@@ -71,6 +72,7 @@ type StorageView struct {
 	sortColumn   string
 	sortAsc      bool
 	sortHeader   ui.HeaderSortState
+	lastUpdated  time.Time
 }
 
 func New(cfg *config.AppConfig) *StorageView {
@@ -209,6 +211,7 @@ func (v *StorageView) Update(msg tea.Msg) (ui.View, tea.Cmd) {
 		if msg.err != nil {
 			v.statusMsg = fmt.Sprintf("Error: %v", msg.err)
 		} else {
+			v.lastUpdated = time.Now()
 			v.bucketData = config.ApplyResourceTagsToStorageBuckets(*v.cfg, v.activeCtx, v.bucketData)
 			v.statusMsg = fmt.Sprintf("Loaded %d storage resources.", len(v.bucketData))
 			indexCtx := v.activeCtx
@@ -244,7 +247,11 @@ func (v *StorageView) Render() string {
 		return ui.ClampToWindow(v.descView.View(), v.width, v.height)
 	}
 	if v.activePane == paneActions {
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if bucket, ok := v.selectedBucket(); ok {
+			consoleURL = core.StorageConsoleURL(v.activeCtx, bucket)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		bodyWithOverlay := lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay, lipgloss.WithWhitespaceChars(" "))
 		return ui.ClampToWindow(lipgloss.JoinVertical(lipgloss.Left, header, "", bodyWithOverlay), v.width, v.height)
 	}
@@ -383,6 +390,17 @@ func (v *StorageView) selectedBucket() (core.StorageBucket, bool) {
 		return core.StorageBucket{}, false
 	}
 	return v.visibleRows[cursor], true
+}
+
+func (v *StorageView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleRows), RefreshedAt: v.lastUpdated}
+	if item, ok := v.selectedBucket(); ok {
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
 }
 
 func (v *StorageView) handleActionKeys(msg tea.KeyMsg) (ui.View, tea.Cmd) {

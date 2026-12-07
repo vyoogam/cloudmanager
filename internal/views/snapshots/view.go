@@ -433,7 +433,11 @@ func (v *SnapshotsView) Render() string {
 	case paneDescribe:
 		return ui.ClampToWindow(v.descView.View(), v.width, v.height)
 	case paneActions:
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if snap, ok := v.selectedSnapshot(); ok {
+			consoleURL = core.SnapshotConsoleURL(v.activeCtx, snap)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		return ui.ClampToWindow(lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay,
 			lipgloss.WithWhitespaceChars(" ")), v.width, v.height)
 	case paneConfirm:
@@ -815,6 +819,20 @@ func (v *SnapshotsView) selectedSnapshot() (core.Snapshot, bool) {
 		return core.Snapshot{}, false
 	}
 	return v.visibleSnaps[cursor], true
+}
+
+func (v *SnapshotsView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleSnaps)}
+	if entry, ok := v.snapCache[v.activeCtx.CacheKey()]; ok {
+		info.RefreshedAt = entry.timestamp
+	}
+	if item, ok := v.selectedSnapshot(); ok {
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
 }
 
 func filterSnaps(snaps []core.Snapshot, query string) []core.Snapshot {
