@@ -6,6 +6,8 @@
 - `Features/*` adds features, `fixes/*` fixes bugs, and `dev/*` covers other development.
   These are short-lived PR branches targeting `release/stable`; names are case-sensitive.
 - `vX.Y.Z` tags identify exact versions. Never move published tags.
+- Display names add a nickname to selected versions (for example, `v1.0.3-Snickers`);
+  the nickname is presentation metadata and does not change the semver tag.
 - `gh-pages` is reserved for public documentation.
 - GitHub `origin` is the release authority; GitLab is an optional mirror.
 
@@ -51,6 +53,11 @@ Preserve the existing administrator policy. Formula PRs use the same checks and 
    is no dependency on another workflow being triggered by `GITHUB_TOKEN`.
 6. Verify the downloaded binary/version and installer. Merge the generated
    Homebrew formula PR. Delete the short-lived work branch.
+
+The TUI checks GitHub for a newer stable release at startup and asks before
+updating. It verifies release checksums before replacing a standalone binary;
+Homebrew installations use `brew upgrade cloudmanager` and require the formula
+PR for that release to have been merged.
 
 The workflow serializes release attempts. New tags must use the current trunk
 tip. Retries must use the same commit, still present in trunk history; use

@@ -24,7 +24,9 @@ import (
 	"github.com/vyoogam/cloudmanager/internal/iac"
 	"github.com/vyoogam/cloudmanager/internal/logging"
 	"github.com/vyoogam/cloudmanager/internal/providers"
+	"github.com/vyoogam/cloudmanager/internal/release"
 	"github.com/vyoogam/cloudmanager/internal/sysusage"
+	"github.com/vyoogam/cloudmanager/internal/updater"
 )
 
 const (
@@ -51,6 +53,17 @@ type logRefreshMsg struct {
 }
 
 type footerCycleMsg time.Time
+
+type latestReleaseMsg struct {
+	release   updater.Release
+	available bool
+	err       error
+}
+
+type updateInstallMsg struct {
+	release updater.Release
+	err     error
+}
 
 type vmIndexCacheLoadMsg struct {
 	index map[string]vmSearchRecord
@@ -550,6 +563,8 @@ type App struct {
 	width, height           int
 	Version                 string
 	BuildTime               string
+	pendingUpdate           *updater.Release
+	updateInProgress        bool
 	debugOverlay            bool
 	lastMsgType             string
 	logView                 viewport.Model
@@ -701,7 +716,18 @@ func (a *App) SetDebugOverlay(enabled bool) {
 }
 
 func (a App) Init() tea.Cmd {
-	return tea.Batch(fetchContextsCmd(a.cfg.DiscoverOnStart), loadVMIndexCacheCmd(a.cfg), loadResourceIndexCacheCmd(a.cfg), footerCycleCmd())
+	return tea.Batch(fetchContextsCmd(a.cfg.DiscoverOnStart), loadVMIndexCacheCmd(a.cfg), loadResourceIndexCacheCmd(a.cfg), footerCycleCmd(), checkLatestReleaseCmd(a.Version))
+}
+
+func checkLatestReleaseCmd(current string) tea.Cmd {
+	return func() tea.Msg {
+		release, available, err := updater.Check(current)
+		return latestReleaseMsg{release: release, available: available, err: err}
+	}
+}
+
+func installReleaseCmd(release updater.Release) tea.Cmd {
+	return func() tea.Msg { return updateInstallMsg{release: release, err: updater.Install(release)} }
 }
 
 func footerCycleCmd() tea.Cmd {
@@ -747,6 +773,22 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	a.lastMsgType = debugMsgLabel(msg)
 
 	switch msg := msg.(type) {
+	case latestReleaseMsg:
+		if msg.err == nil && msg.available {
+			a.pendingUpdate = &msg.release
+			a.statusMsg = fmt.Sprintf("CloudManager %s is available. Update now? (y/n)", release.DisplayVersion(msg.release.Version))
+		}
+		return a, nil
+
+	case updateInstallMsg:
+		a.updateInProgress = false
+		if msg.err != nil {
+			a.statusMsg = "Update failed: " + msg.err.Error()
+		} else {
+			a.statusMsg = fmt.Sprintf("Updated to %s on disk. Restart CloudManager to use it.", release.DisplayVersion(msg.release.Version))
+		}
+		return a, nil
+
 	case footerCycleMsg:
 		a.footerCycle++
 		return a, footerCycleCmd()
@@ -766,6 +808,22 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if a.pendingUpdate != nil {
+			switch msg.String() {
+			case "y", "Y", "enter":
+				next := *a.pendingUpdate
+				a.pendingUpdate = nil
+				a.updateInProgress = true
+				a.statusMsg = fmt.Sprintf("Updating to %s...", release.DisplayVersion(next.Version))
+				return a, installReleaseCmd(next)
+			case "n", "N", "esc":
+				a.pendingUpdate = nil
+				a.statusMsg = "Update skipped."
+				return a, nil
+			default:
+				return a, nil
+			}
+		}
 		if a.showGlobalSearch {
 			return a.handleGlobalSearchKeys(msg)
 		}
@@ -1471,7 +1529,7 @@ func (a App) renderMainFooter() string {
 		key.Render("L") + " Logs",
 		key.Render("B") + " Mode",
 	}, "  ")
-	mode := lipgloss.NewStyle().Foreground(lipgloss.Color("235")).Background(lipgloss.Color("114")).Bold(true).Padding(0, 1).Render(a.backendMode())
+	mode := lipgloss.NewStyle().Foreground(lipgloss.Color("235")).Background(lipgloss.Color("114")).Bold(true).Render(a.backendMode())
 	metrics := lipgloss.NewStyle().Foreground(lipgloss.Color("114")).Render(sysusage.FooterText())
 	statusColor := lipgloss.Color("120")
 	status := strings.ToLower(a.statusMsg)
@@ -1481,13 +1539,20 @@ func (a App) renderMainFooter() string {
 		statusColor = lipgloss.Color("221")
 	}
 	statusText := lipgloss.NewStyle().Foreground(statusColor).Render(a.statusMsg)
-	version := lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Render("v" + a.Version)
+	version := lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Render(release.DisplayVersion(a.Version))
 	details := a.footerRotationItems(rotatingHints, statusText)
 	rotating := ""
 	if len(details) > 0 {
 		rotating = lipgloss.NewStyle().Foreground(lipgloss.Color("183")).Bold(true).Render(details[a.footerCycle%len(details)])
 	}
-	parts := []string{context, "Mode " + mode, metrics, pinnedHints, rotating, version}
+	modeLabel := "Mode:" + mode
+	logsHint := key.Render("L") + ":Logs"
+	parts := []string{version, modeLabel, metrics, logsHint, pinnedHints}
+	if a.pendingUpdate != nil {
+		parts = []string{version, modeLabel, "Update " + release.DisplayVersion(a.pendingUpdate.Version) + "? y/n"}
+	} else {
+		parts = append(parts, rotating, context)
+	}
 	return renderFooter(a.width, strings.Join(parts, separator))
 }
 

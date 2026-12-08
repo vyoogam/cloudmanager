@@ -171,6 +171,13 @@ brew tap vyoogam/cloudmanager https://github.com/vyoogam/cloudmanager
 brew install cloudmanager
 ```
 
+`cloudmanager --version` prints the release number and nickname (for example,
+`v1.0.3-Snickers`). The TUI footer shows the same identifier. At startup,
+CloudManager checks for a newer stable GitHub release; if one is available, it
+asks before updating. Homebrew installs update through `brew upgrade cloudmanager`;
+other supported installs download and checksum-verify the matching release binary.
+If the Homebrew formula PR for a release is not merged yet, update after it is merged.
+
 The generated formula installs release binaries. Formula updates arrive as PRs
 with checksums from the corresponding release assets.
 
