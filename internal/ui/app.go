@@ -1529,7 +1529,7 @@ func (a App) renderMainFooter() string {
 		key.Render("L") + " Logs",
 		key.Render("B") + " Mode",
 	}, "  ")
-	mode := lipgloss.NewStyle().Foreground(lipgloss.Color("235")).Background(lipgloss.Color("114")).Bold(true).Padding(0, 1).Render(a.backendMode())
+	mode := lipgloss.NewStyle().Foreground(lipgloss.Color("235")).Background(lipgloss.Color("114")).Bold(true).Render(a.backendMode())
 	metrics := lipgloss.NewStyle().Foreground(lipgloss.Color("114")).Render(sysusage.FooterText())
 	statusColor := lipgloss.Color("120")
 	status := strings.ToLower(a.statusMsg)
@@ -1545,7 +1545,14 @@ func (a App) renderMainFooter() string {
 	if len(details) > 0 {
 		rotating = lipgloss.NewStyle().Foreground(lipgloss.Color("183")).Bold(true).Render(details[a.footerCycle%len(details)])
 	}
-	parts := []string{context, "Mode " + mode, metrics, pinnedHints, rotating, version}
+	modeLabel := "Mode:" + mode
+	logsHint := key.Render("L") + ":Logs"
+	parts := []string{version, modeLabel, metrics, logsHint, pinnedHints}
+	if a.pendingUpdate != nil {
+		parts = []string{version, modeLabel, "Update " + release.DisplayVersion(a.pendingUpdate.Version) + "? y/n"}
+	} else {
+		parts = append(parts, rotating, context)
+	}
 	return renderFooter(a.width, strings.Join(parts, separator))
 }
 
