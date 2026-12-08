@@ -54,7 +54,7 @@ jobs:
         with:
           distribution: goreleaser
           version: 'v2.9.0'
-          args: release --clean --skip=before
+          args: release --clean --skip=before --parallelism=2 --verbose
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GORELEASER_CURRENT_TAG: ${{ steps.tag.outputs.tag }}

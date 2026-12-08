@@ -1,5 +1,18 @@
 # LOG
 
+## 2026-12-08 — Recover interrupted release publishing
+
+- User asked to fix the GitHub release workflow and merge the release PRs.
+- GitHub PR #35 is merged and tag `v1.0.3` points to the merge commit. The first
+  and retried GoReleaser steps both stopped with a GitHub runner shutdown signal
+  while compiling four targets; validation and `make ci` passed both times.
+- Limited GoReleaser to two concurrent tasks and enabled verbose output. Added
+  **Retry Go Module Release**, which validates and publishes from an existing
+  immutable tag without creating or moving it. Documented the recovery path.
+- Validation: inspected both failed workflow logs; workflow CI is pending on PR.
+- Follow-up: merge the workflow fix, retry `v1.0.3`, then merge the generated
+  Homebrew formula PR. Other open Dependabot PRs are unrelated to release repair.
+
 ## 2026-12-08 — Release identity and opt-in updater
 
 - Added release nicknames to `cloudmanager --version` and the TUI footer while keeping immutable Go module tags in plain semver (`v1.0.3` displays as `v1.0.3-Snickers`; `v1.0.4` is mapped to `LavaCake`).
