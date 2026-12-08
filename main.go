@@ -13,6 +13,7 @@ import (
 	"github.com/vyoogam/cloudmanager/internal/config"
 	"github.com/vyoogam/cloudmanager/internal/logging"
 	"github.com/vyoogam/cloudmanager/internal/providers"
+	"github.com/vyoogam/cloudmanager/internal/release"
 	"github.com/vyoogam/cloudmanager/internal/smoke"
 	"github.com/vyoogam/cloudmanager/internal/ui"
 	"github.com/vyoogam/cloudmanager/internal/views/clusters"
@@ -41,7 +42,7 @@ func main() {
 	flag.Parse()
 
 	if *versionFlag {
-		fmt.Printf("cloudmanager v%s (built %s)\n", Version, BuildTime)
+		fmt.Printf("cloudmanager %s (built %s)\n", release.DisplayVersion(Version), BuildTime)
 		os.Exit(0)
 	}
 

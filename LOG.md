@@ -1,5 +1,13 @@
 # LOG
 
+## 2026-12-08 — Release identity and opt-in updater
+
+- Added release nicknames to `cloudmanager --version` and the TUI footer while keeping immutable Go module tags in plain semver (`v1.0.3` displays as `v1.0.3-Snickers`; `v1.0.4` is mapped to `LavaCake`).
+- Added a non-blocking startup check for the latest stable GitHub release. CloudManager asks before updating, verifies SHA-256 checksums for downloaded binaries, and delegates Homebrew installs to `brew upgrade cloudmanager`.
+- Documented updater and Homebrew formula behavior. `VERSION` is already `1.0.3`; origin tags currently end at `v1.0.2`, so the planned public release is `v1.0.3` after this change is merged.
+- Validation: `gofmt`; source/status inspection. No tests run.
+- Remaining: run CI on the PR, merge it, dispatch **Release Go Module** with `v1.0.3`, then merge GoReleaser's generated Homebrew formula PR so Brew users receive it.
+
 ## 2026-09-16 — Stable branch naming and cleanup
 
 - Adopted `release/stable` as the default and PR/release target, with `Features/*`, `fixes/*`, and `dev/*` work branches. Updated CI, release guards, Dependabot, Homebrew PRs, installer URLs, and contributor documentation.
