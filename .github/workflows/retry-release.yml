@@ -28,10 +28,10 @@ jobs:
         with:
           ref: ${{ inputs.version }}
           fetch-depth: 0
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
       - name: Validate existing release
@@ -42,7 +42,7 @@ jobs:
       - name: Build and test
         run: make ci
       - name: Publish artifacts and Homebrew update
-        uses: goreleaser/goreleaser-action@v7.2.3
+        uses: goreleaser/goreleaser-action@v7.3.0
         with:
           distribution: goreleaser
           version: 'v2.9.0'

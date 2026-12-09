@@ -54,6 +54,11 @@ Preserve the existing administrator policy. Formula PRs use the same checks and 
 6. Verify the downloaded binary/version and installer. Merge the generated
    Homebrew formula PR. Delete the short-lived work branch.
 
+The automatic formula PR requires the repository's **Allow GitHub Actions to
+create and approve pull requests** setting. If it is disabled, GoReleaser still
+publishes the release and pushes the formula branch, but cannot open the PR;
+create the PR manually from that branch.
+
 If publishing fails after the tag was pushed, run **Retry Go Module Release**
 from `release/stable` with that same version. It checks out the immutable tag,
 reruns validation and CI, and publishes without creating or moving a tag.
@@ -71,8 +76,6 @@ stable versions are rejected. A failure never grants permission to move a tag.
 ## Recovery
 
 - **No tag yet:** fix the failed validation/build and rerun.
-- **Tag exists, no release:** use **Retry Go Module Release** with the existing
-  version; it validates the tag and retries artifact publication.
 - **Tag exists, no published release:** run the retry workflow for that exact
   tag. Never move the tag.
 - **Draft with partial assets:** inspect the draft; the automated validator stops
