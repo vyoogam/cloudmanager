@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vyoogam/cloudmanager/internal/config"
 	"github.com/vyoogam/cloudmanager/internal/core"
@@ -23,7 +24,9 @@ import (
 	"github.com/vyoogam/cloudmanager/internal/iac"
 	"github.com/vyoogam/cloudmanager/internal/logging"
 	"github.com/vyoogam/cloudmanager/internal/providers"
+	"github.com/vyoogam/cloudmanager/internal/release"
 	"github.com/vyoogam/cloudmanager/internal/sysusage"
+	"github.com/vyoogam/cloudmanager/internal/updater"
 )
 
 const (
@@ -46,6 +49,19 @@ type gcpProjectFetchMsg struct {
 
 type logRefreshMsg struct {
 	content string
+	err     error
+}
+
+type footerCycleMsg time.Time
+
+type latestReleaseMsg struct {
+	release   updater.Release
+	available bool
+	err       error
+}
+
+type updateInstallMsg struct {
+	release updater.Release
 	err     error
 }
 
@@ -505,6 +521,8 @@ type App struct {
 	showSplash              bool
 	showCmdBar              bool
 	cmdBar                  textinput.Model
+	cmdBarSelection         int
+	footerCycle             int
 	helpSearchInput         textinput.Model
 	globalSearchInput       textinput.Model
 	globalSearchTable       table.Model
@@ -545,6 +563,8 @@ type App struct {
 	width, height           int
 	Version                 string
 	BuildTime               string
+	pendingUpdate           *updater.Release
+	updateInProgress        bool
 	debugOverlay            bool
 	lastMsgType             string
 	logView                 viewport.Model
@@ -562,6 +582,9 @@ const footerHeight = 1
 
 // NewApp creates the initial App model.
 func NewApp(cfg config.AppConfig, version, buildTime string) App {
+	if cfg.FooterStatusItems == nil {
+		cfg.FooterStatusItems = []string{"view", "count", "selection", "refresh", "status", "shortcuts"}
+	}
 	ctxList := list.New([]list.Item{}, list.NewDefaultDelegate(), 0, 0)
 	ctxList.Title = "Cloud Contexts"
 	ctxList.SetShowStatusBar(false)
@@ -616,7 +639,7 @@ func NewApp(cfg config.AppConfig, version, buildTime string) App {
 
 	helpSearchInput := textinput.New()
 	helpSearchInput.Prompt = "/ "
-	helpSearchInput.Placeholder = "filter shortcuts"
+	helpSearchInput.Placeholder = "search commands and shortcuts"
 	helpSearchInput.CharLimit = 80
 
 	searchInput := textinput.New()
@@ -652,6 +675,7 @@ func NewApp(cfg config.AppConfig, version, buildTime string) App {
 		showSplash:            true,
 		showCmdBar:            false,
 		cmdBar:                cmdInput,
+		cmdBarSelection:       -1,
 		helpSearchInput:       helpSearchInput,
 		globalSearchInput:     searchInput,
 		globalSearchTable:     searchTable,
@@ -692,7 +716,22 @@ func (a *App) SetDebugOverlay(enabled bool) {
 }
 
 func (a App) Init() tea.Cmd {
-	return tea.Batch(fetchContextsCmd(a.cfg.DiscoverOnStart), loadVMIndexCacheCmd(a.cfg), loadResourceIndexCacheCmd(a.cfg))
+	return tea.Batch(fetchContextsCmd(a.cfg.DiscoverOnStart), loadVMIndexCacheCmd(a.cfg), loadResourceIndexCacheCmd(a.cfg), footerCycleCmd(), checkLatestReleaseCmd(a.Version))
+}
+
+func checkLatestReleaseCmd(current string) tea.Cmd {
+	return func() tea.Msg {
+		release, available, err := updater.Check(current)
+		return latestReleaseMsg{release: release, available: available, err: err}
+	}
+}
+
+func installReleaseCmd(release updater.Release) tea.Cmd {
+	return func() tea.Msg { return updateInstallMsg{release: release, err: updater.Install(release)} }
+}
+
+func footerCycleCmd() tea.Cmd {
+	return tea.Tick(4*time.Second, func(now time.Time) tea.Msg { return footerCycleMsg(now) })
 }
 
 func (a App) availableTabs() []registeredView {
@@ -734,6 +773,26 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	a.lastMsgType = debugMsgLabel(msg)
 
 	switch msg := msg.(type) {
+	case latestReleaseMsg:
+		if msg.err == nil && msg.available {
+			a.pendingUpdate = &msg.release
+			a.statusMsg = fmt.Sprintf("CloudManager %s is available. Update now? (y/n)", release.DisplayVersion(msg.release.Version))
+		}
+		return a, nil
+
+	case updateInstallMsg:
+		a.updateInProgress = false
+		if msg.err != nil {
+			a.statusMsg = "Update failed: " + msg.err.Error()
+		} else {
+			a.statusMsg = fmt.Sprintf("Updated to %s on disk. Restart CloudManager to use it.", release.DisplayVersion(msg.release.Version))
+		}
+		return a, nil
+
+	case footerCycleMsg:
+		a.footerCycle++
+		return a, footerCycleCmd()
+
 	case PushViewMsg:
 		a.viewStack = append(a.viewStack, msg.View)
 		a.focus = focusMain
@@ -749,6 +808,22 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if a.pendingUpdate != nil {
+			switch msg.String() {
+			case "y", "Y", "enter":
+				next := *a.pendingUpdate
+				a.pendingUpdate = nil
+				a.updateInProgress = true
+				a.statusMsg = fmt.Sprintf("Updating to %s...", release.DisplayVersion(next.Version))
+				return a, installReleaseCmd(next)
+			case "n", "N", "esc":
+				a.pendingUpdate = nil
+				a.statusMsg = "Update skipped."
+				return a, nil
+			default:
+				return a, nil
+			}
+		}
 		if a.showGlobalSearch {
 			return a.handleGlobalSearchKeys(msg)
 		}
@@ -784,18 +859,48 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if a.showCmdBar {
+			suggestions := a.commandSuggestions()
 			switch msg.String() {
 			case "esc":
 				a.showCmdBar = false
+				a.cmdBarSelection = -1
 				a.cmdBar.Blur()
 				return a, nil
 			case "enter":
 				a.showCmdBar = false
 				a.cmdBar.Blur()
+				if a.cmdBarSelection >= 0 && a.cmdBarSelection < len(suggestions) {
+					query := suggestions[a.cmdBarSelection].Value
+					a.cmdBarSelection = -1
+					return a.handleCommand(query)
+				}
+				a.cmdBarSelection = -1
 				return a.handleCommand(a.cmdBar.Value())
+			case "down":
+				if len(suggestions) > 0 {
+					a.cmdBarSelection = (a.cmdBarSelection + 1) % len(suggestions)
+				}
+				return a, nil
+			case "up":
+				if len(suggestions) > 0 {
+					if a.cmdBarSelection <= 0 {
+						a.cmdBarSelection = len(suggestions) - 1
+					} else {
+						a.cmdBarSelection--
+					}
+				}
+				return a, nil
+			case "tab":
+				if a.cmdBarSelection >= 0 && a.cmdBarSelection < len(suggestions) {
+					a.cmdBar.SetValue(suggestions[a.cmdBarSelection].Value)
+					a.cmdBar.CursorEnd()
+					a.cmdBarSelection = -1
+				}
+				return a, nil
 			}
 			var cmd tea.Cmd
 			a.cmdBar, cmd = a.cmdBar.Update(msg)
+			a.cmdBarSelection = -1
 			return a, cmd
 		}
 
@@ -863,6 +968,7 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case ":":
 			if !isInputActive {
 				a.showCmdBar = true
+				a.cmdBarSelection = -1
 				a.cmdBar.SetValue("")
 				a.cmdBar.Focus()
 				return a, textinput.Blink
@@ -1298,7 +1404,7 @@ func (a App) View() string {
 		return "Initializing..."
 	}
 
-	if a.showSplash {
+	if a.showSplash && !a.showCmdBar {
 		return a.renderDebugOverlay(fitToWindow(a.renderSplash(), a.width, a.height))
 	}
 
@@ -1353,16 +1459,8 @@ func (a App) View() string {
 
 	if a.activeCtx.Provider == "" {
 		mainContent = a.renderHomePanel(mainWidth, shellInnerHeight-lipgloss.Height(tabBar))
-		if a.showCmdBar {
-			cmdStyle := lipgloss.NewStyle().Width(mainWidth).Padding(0, 1).Background(lipgloss.Color("236")).Foreground(lipgloss.Color("255")).Bold(true)
-			tabBar = cmdStyle.Render(a.cmdBar.View())
-		}
 	} else if len(a.viewStack) > 0 {
 		mainContent = a.viewStack[len(a.viewStack)-1].Render()
-		if a.showCmdBar {
-			cmdStyle := lipgloss.NewStyle().Width(mainWidth).Padding(0, 1).Background(lipgloss.Color("236")).Foreground(lipgloss.Color("255")).Bold(true)
-			tabBar = cmdStyle.Render(a.cmdBar.View())
-		}
 	} else {
 		mainContent = a.renderHomePanel(mainWidth, shellInnerHeight-lipgloss.Height(tabBar))
 	}
@@ -1383,9 +1481,133 @@ func (a App) View() string {
 
 	panes := lipgloss.JoinHorizontal(lipgloss.Top, sidebarView, mainView)
 	mainShell := a.renderShellPane(panes, a.focus == focusMain)
-	footerText := fmt.Sprintf("\u2191\u2193 \u2022 Enter \u2022 ?:Help \u2022 H:Home \u2022 g:Find \u2022 ,:Set \u2022 Tab \u2022 Esc \u2022 L:Logs \u2022 B:Mode | Mode:%s | %s | %s | v%s", a.backendMode(), sysusage.FooterText(), a.statusMsg, a.Version)
-	footer := renderFooter(a.width, footerText)
-	return a.renderDebugOverlay(fitToWindow(lipgloss.JoinVertical(lipgloss.Left, mainShell, footer), a.width, a.height))
+	footer := a.renderMainFooter()
+	base := fitToWindow(lipgloss.JoinVertical(lipgloss.Left, mainShell, footer), a.width, a.height)
+	if a.showCmdBar {
+		base = attachCommandDock(base, a.renderCommandPanel(), a.width, a.height)
+	}
+	return a.renderDebugOverlay(base)
+}
+
+func (a App) accountContextFooter() string {
+	if strings.TrimSpace(a.activeCtx.Provider) == "" {
+		return "No account selected"
+	}
+	account := strings.TrimSpace(a.activeCtx.AccountID)
+	if account == "" {
+		account = strings.TrimSpace(a.activeCtx.AccountName)
+	}
+	if account == "" {
+		account = strings.TrimSpace(a.activeCtx.DisplayName())
+	}
+	label := a.activeCtx.Provider
+	if account != "" {
+		label += " account: " + account
+	}
+	if region := strings.TrimSpace(a.activeCtx.Region); region != "" {
+		label += " / " + region
+	}
+	return label
+}
+
+func (a App) renderMainFooter() string {
+	separator := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  │  ")
+	context := lipgloss.NewStyle().Foreground(lipgloss.Color("81")).Bold(true).Render("◉ " + a.accountContextFooter())
+	key := lipgloss.NewStyle().Foreground(lipgloss.Color("117")).Bold(true)
+	pinnedHints := strings.Join([]string{
+		key.Render("↑↓") + " Move",
+		key.Render("Enter") + " Open",
+		key.Render("?") + " Help",
+		key.Render(":") + " Commands",
+	}, "  ")
+	rotatingHints := strings.Join([]string{
+		key.Render("H") + " Home",
+		key.Render("g") + " Find",
+		key.Render(",") + " Settings",
+		key.Render("Tab") + " Focus",
+		key.Render("Esc") + " Back",
+		key.Render("L") + " Logs",
+		key.Render("B") + " Mode",
+	}, "  ")
+	mode := lipgloss.NewStyle().Foreground(lipgloss.Color("235")).Background(lipgloss.Color("114")).Bold(true).Render(a.backendMode())
+	metrics := lipgloss.NewStyle().Foreground(lipgloss.Color("114")).Render(sysusage.FooterText())
+	statusColor := lipgloss.Color("120")
+	status := strings.ToLower(a.statusMsg)
+	if strings.Contains(status, "failed") || strings.Contains(status, "error") || strings.Contains(status, "not found") || strings.Contains(status, "blocked") {
+		statusColor = lipgloss.Color("203")
+	} else if strings.Contains(status, "loading") || strings.Contains(status, "fetching") || strings.Contains(status, "refreshing") || strings.Contains(status, "select a context") {
+		statusColor = lipgloss.Color("221")
+	}
+	statusText := lipgloss.NewStyle().Foreground(statusColor).Render(a.statusMsg)
+	version := lipgloss.NewStyle().Foreground(lipgloss.Color("244")).Render(release.DisplayVersion(a.Version))
+	details := a.footerRotationItems(rotatingHints, statusText)
+	rotating := ""
+	if len(details) > 0 {
+		rotating = lipgloss.NewStyle().Foreground(lipgloss.Color("183")).Bold(true).Render(details[a.footerCycle%len(details)])
+	}
+	modeLabel := "Mode:" + mode
+	logsHint := key.Render("L") + ":Logs"
+	parts := []string{version, modeLabel, metrics, logsHint, pinnedHints}
+	if a.pendingUpdate != nil {
+		parts = []string{version, modeLabel, "Update " + release.DisplayVersion(a.pendingUpdate.Version) + "? y/n"}
+	} else {
+		parts = append(parts, rotating, context)
+	}
+	return renderFooter(a.width, strings.Join(parts, separator))
+}
+
+func (a App) footerRotationItems(keyHints, statusText string) []string {
+	items := a.cfg.FooterStatusItems
+	if items == nil {
+		items = []string{"view", "count", "selection", "refresh", "status", "shortcuts"}
+	}
+	info := FooterInfo{}
+	if len(a.viewStack) > 0 {
+		if provider, ok := a.viewStack[len(a.viewStack)-1].(FooterInfoProvider); ok {
+			info = provider.FooterInfo()
+		}
+	}
+	result := make([]string, 0, len(items))
+	for _, item := range items {
+		switch item {
+		case "view":
+			result = append(result, "View: "+a.currentViewTitle())
+		case "count":
+			if len(a.viewStack) > 0 {
+				if _, ok := a.viewStack[len(a.viewStack)-1].(FooterInfoProvider); ok {
+					result = append(result, fmt.Sprintf("Visible: %d", info.Count))
+				}
+			}
+		case "selection":
+			if info.Selected != "" {
+				result = append(result, "Selected: "+info.Selected)
+			}
+		case "refresh":
+			if !info.RefreshedAt.IsZero() {
+				result = append(result, "Updated: "+footerAge(time.Since(info.RefreshedAt)))
+			}
+		case "status":
+			if strings.TrimSpace(a.statusMsg) != "" {
+				result = append(result, statusText)
+			}
+		case "shortcuts":
+			result = append(result, keyHints)
+		}
+	}
+	return result
+}
+
+func footerAge(age time.Duration) string {
+	if age < time.Minute {
+		return "just now"
+	}
+	if age < time.Hour {
+		return fmt.Sprintf("%dm ago", int(age.Minutes()))
+	}
+	if age < 24*time.Hour {
+		return fmt.Sprintf("%dh ago", int(age.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(age.Hours()/24))
 }
 
 func debugMsgLabel(msg tea.Msg) string {
@@ -2646,7 +2868,7 @@ func renderFooter(width int, text string) string {
 	if contentWidth < 0 {
 		contentWidth = 0
 	}
-	return StatusLineStyle.Render(truncateText(text, contentWidth))
+	return StatusLineStyle.Render(ansi.TruncateWc(text, contentWidth, "…"))
 }
 
 func (a App) renderShellPane(content string, active bool) string {
@@ -3182,6 +3404,7 @@ func (a *App) openProviderLogin() {
 }
 
 func (a *App) openHelp() {
+	a.showSplash = false
 	a.showHelp = true
 	a.showConfig = false
 	a.showSettings = false
@@ -3281,6 +3504,10 @@ func (a App) handleSettingsKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "dashboard_theme":
 			a.cfg.DashboardTheme = cycleString(config.SanitizeDashboardTheme(a.cfg.DashboardTheme), []string{"btop", "neon", "classic", "mono"})
 			a.statusMsg = fmt.Sprintf("Dashboard theme set to %s.", a.cfg.DashboardTheme)
+		case "footer_view", "footer_count", "footer_selection", "footer_refresh", "footer_status", "footer_shortcuts":
+			itemName := strings.TrimPrefix(item.key, "footer_")
+			a.cfg.FooterStatusItems = toggleString(a.cfg.FooterStatusItems, itemName)
+			a.statusMsg = fmt.Sprintf("Footer rotation %s %s.", itemName, settingEnabled(containsString(a.cfg.FooterStatusItems, itemName)))
 		case "refresh_vm_index":
 			cmds = append(cmds, a.startVMIndexRefresh()...)
 			a.statusMsg = "Refreshing VM index..."
@@ -3381,6 +3608,12 @@ func buildSettingsItems(cfg config.AppConfig) []list.Item {
 		settingsItem{key: "resource_index_persistence", title: "Persist resource index", description: "Save index-all results locally between app starts.", toggle: true, enabled: cfg.ResourceIndexPersistence},
 		settingsItem{key: "resource_index_ttl", title: "Resource index cache TTL", description: "Cycle how long indexed disks, DBs, clusters, networks, firewalls, and storage stay searchable.", value: fmt.Sprintf("%d hr", cfg.ResourceIndexCacheTTL)},
 		settingsItem{key: "dashboard_theme", title: "Dashboard theme", description: "Cycle the home dashboard visual style.", value: config.SanitizeDashboardTheme(cfg.DashboardTheme)},
+		settingsItem{key: "footer_view", title: "Footer: active view", description: "Include the current resource view in the rotating footer details.", toggle: true, enabled: containsString(cfg.FooterStatusItems, "view")},
+		settingsItem{key: "footer_count", title: "Footer: visible count", description: "Include the number of visible resources in footer rotation.", toggle: true, enabled: containsString(cfg.FooterStatusItems, "count")},
+		settingsItem{key: "footer_selection", title: "Footer: selected resource", description: "Include the selected resource name or ID when available.", toggle: true, enabled: containsString(cfg.FooterStatusItems, "selection")},
+		settingsItem{key: "footer_refresh", title: "Footer: refresh age", description: "Include the time since the current list was refreshed when available.", toggle: true, enabled: containsString(cfg.FooterStatusItems, "refresh")},
+		settingsItem{key: "footer_status", title: "Footer: status message", description: "Include the latest status message in footer rotation.", toggle: true, enabled: containsString(cfg.FooterStatusItems, "status")},
+		settingsItem{key: "footer_shortcuts", title: "Footer: keyboard shortcuts", description: "Include common navigation shortcuts in footer rotation.", toggle: true, enabled: containsString(cfg.FooterStatusItems, "shortcuts")},
 		settingsItem{key: "provider_login", title: "Provider CLI login", description: "Run native AWS, GCP, Azure, or DigitalOcean login flows."},
 		settingsItem{key: "azure_subscriptions", title: "Import Azure subscriptions", description: "Pick visible az subscriptions and save them as CloudManager contexts."},
 		settingsItem{key: "add_provider", title: "Add profile/context", description: "Create a provider context with auth mode and persistence policy."},
@@ -3437,6 +3670,35 @@ func settingStatus(label string, enabled bool) string {
 		return label + " enabled."
 	}
 	return label + " disabled."
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func toggleString(values []string, target string) []string {
+	if containsString(values, target) {
+		result := make([]string, 0, len(values)-1)
+		for _, value := range values {
+			if value != target {
+				result = append(result, value)
+			}
+		}
+		return result
+	}
+	return append(values, target)
+}
+
+func settingEnabled(enabled bool) string {
+	if enabled {
+		return "enabled"
+	}
+	return "disabled"
 }
 
 func ensureResourceSetting(resources []string, resource string, enabled bool) []string {
@@ -5395,7 +5657,12 @@ func (a App) renderLogsView() string {
 }
 
 func (a App) renderHelpView() string {
-	title := TitleStyle.Render("Help")
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("81")).Bold(true)
+	title := lipgloss.JoinVertical(lipgloss.Left,
+		accent.Render("CLOUDMANAGER  /  COMMAND GUIDE"),
+		lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Bold(true).Render("Find a command. Learn the workflow."),
+		lipgloss.NewStyle().Foreground(Subtle).Render("Browse by task or type / to filter commands and shortcuts."),
+	)
 	searchWidth := a.fullScreenContentWidth() - 2
 	if searchWidth < 20 {
 		searchWidth = 20
@@ -5405,10 +5672,250 @@ func (a App) renderHelpView() string {
 		MaxWidth(searchWidth).
 		Render(a.helpSearchInput.View())
 	body := a.helpView.View()
-	content := lipgloss.JoinVertical(lipgloss.Left, title, search, body)
+	if strings.TrimSpace(body) == "" {
+		body = lipgloss.NewStyle().Width(a.helpView.Width).Render(a.helpContent())
+	}
+	content := lipgloss.JoinVertical(lipgloss.Left, title, "", search, "", body)
 	mainView := a.renderShellPane(content, true)
 	footer := renderFooter(a.width, fmt.Sprintf("↑↓ Scroll • / Filter • Esc Clear/Close • F1/? Toggle • :help | Mode:%s | %s", a.backendMode(), a.statusMsg))
 	return fitToWindow(lipgloss.JoinVertical(lipgloss.Left, mainView, footer), a.width, a.height)
+}
+
+func (a App) renderCommandPanel() string {
+	panelWidth := a.width - 2
+	if panelWidth < 24 {
+		panelWidth = 24
+	}
+	innerWidth := panelWidth - 4
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("81")).Bold(true)
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	context := a.activeCtx.Provider
+	if account := strings.TrimSpace(a.activeCtx.AccountID); account != "" {
+		context += "  " + account
+	}
+	if region := strings.TrimSpace(a.activeCtx.Region); region != "" {
+		context += "  /  " + region
+	}
+	if context == "" {
+		context = "Home"
+	}
+	commands := a.commandSuggestions()
+	header := lipgloss.JoinHorizontal(lipgloss.Top,
+		accent.Render("⌘  CLOUDMANAGER"), muted.Render("   /   "+truncateText(context, innerWidth-20)),
+	)
+	search := lipgloss.NewStyle().Width(innerWidth).Padding(0, 1).
+		Foreground(lipgloss.Color("255")).Background(lipgloss.Color("236")).Render(a.cmdBar.View())
+	visibleCount := 3
+	if a.height < 18 {
+		visibleCount = 1
+	} else if a.height > 32 {
+		visibleCount = 5
+	}
+	start := 0
+	if a.cmdBarSelection >= visibleCount {
+		start = a.cmdBarSelection - visibleCount + 1
+	}
+	if start+visibleCount > len(commands) {
+		start = max(0, len(commands)-visibleCount)
+	}
+	end := min(len(commands), start+visibleCount)
+	rows := make([]string, 0, end-start+2)
+	if start > 0 {
+		rows = append(rows, muted.Render(fmt.Sprintf("↑ %d more", start)))
+	}
+	for i := start; i < end; i++ {
+		command := commands[i]
+		key := lipgloss.NewStyle().Foreground(lipgloss.Color("117")).Bold(true).Render(":" + command.Value)
+		detail := muted.Render("  " + truncateText(command.Description, innerWidth-lipgloss.Width(":"+command.Value)-5))
+		row := lipgloss.NewStyle().Width(innerWidth).Render("  " + key + detail)
+		if i == a.cmdBarSelection {
+			row = lipgloss.NewStyle().Width(innerWidth).Background(lipgloss.Color("236")).Render("› " + key + detail)
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		rows = append(rows, lipgloss.NewStyle().Foreground(Amber).Render("No matches. Try ‘find’, ‘index’, or ‘ctx’."))
+	}
+	if len(commands) > end {
+		rows = append(rows, muted.Render(fmt.Sprintf("↓ %d more matches", len(commands)-end)))
+	}
+	hints := muted.Render("↑↓ choose   Tab complete   Enter run   Esc close")
+	content := lipgloss.JoinVertical(lipgloss.Left, header, search, lipgloss.JoinVertical(lipgloss.Left, rows...), hints)
+	return lipgloss.NewStyle().Width(panelWidth-2).Padding(0, 1).
+		BorderTop(true).BorderStyle(lipgloss.NormalBorder()).BorderForeground(lipgloss.Color("81")).
+		Background(lipgloss.Color("235")).Render(content)
+}
+
+func attachCommandDock(base, panel string, width, height int) string {
+	if width <= 0 || height <= 0 {
+		return base
+	}
+	dockHeight := min(max(1, height-4), lipgloss.Height(panel))
+	panel = fitToWindow(panel, width, dockHeight)
+	workspaceHeight := max(0, height-dockHeight)
+	workspace := fitToWindow(base, width, workspaceHeight)
+	return fitToWindow(lipgloss.JoinVertical(lipgloss.Left, workspace, panel), width, height)
+}
+
+type commandSuggestion struct {
+	Value       string
+	Description string
+}
+
+func (a App) commandSuggestions() []commandSuggestion {
+	query := strings.TrimSpace(strings.TrimPrefix(a.cmdBar.Value(), ":"))
+	parts := strings.Fields(query)
+	commands := commandCatalog()
+	if query == "" {
+		commands = primaryCommandCatalog(commands)
+	}
+	if len(parts) > 0 && (parts[0] == "ctx" || parts[0] == "context" || parts[0] == "account" || parts[0] == "project") {
+		prefix := ""
+		if len(parts) > 1 {
+			prefix = strings.ToLower(strings.Join(parts[1:], " "))
+		}
+		out := []commandSuggestion{}
+		scores := map[string]int{}
+		if prefix == "" {
+			out = append(out, commandSuggestion{Value: "ctx", Description: "Switch to an account or region"})
+			scores["ctx"] = 0
+		}
+		seen := map[string]bool{}
+		for _, ctx := range a.allContexts {
+			name := strings.TrimSpace(ctx.ContextName)
+			if name == "" {
+				name = strings.TrimSpace(ctx.DisplayName())
+			}
+			value := "ctx " + name
+			if name == "" || seen[value] {
+				continue
+			}
+			score := 1
+			if prefix != "" {
+				var matches bool
+				score, matches = fuzzyMatchScore(prefix, name+" "+ctx.AccountID)
+				if !matches {
+					continue
+				}
+			}
+			seen[value] = true
+			detail := strings.TrimSpace(ctx.Provider + " " + ctx.Region)
+			out = append(out, commandSuggestion{Value: value, Description: detail})
+			scores[value] = score
+		}
+		sort.SliceStable(out, func(i, j int) bool { return scores[out[i].Value] < scores[out[j].Value] })
+		return out
+	}
+	prefix := ""
+	if len(parts) > 0 {
+		prefix = strings.ToLower(parts[0])
+	}
+	out := make([]commandSuggestion, 0, len(commands))
+	scores := map[string]int{}
+	for _, suggestion := range commands {
+		score := 0
+		if prefix != "" {
+			var matches bool
+			score, matches = fuzzyMatchScore(prefix, suggestion.Value+" "+suggestion.Description)
+			if !matches {
+				continue
+			}
+		}
+		out = append(out, suggestion)
+		scores[suggestion.Value] = score
+	}
+	sort.SliceStable(out, func(i, j int) bool { return scores[out[i].Value] < scores[out[j].Value] })
+	return out
+}
+
+func fuzzyMatchScore(query, candidate string) (int, bool) {
+	query = strings.ToLower(strings.TrimSpace(query))
+	candidate = strings.ToLower(candidate)
+	name := strings.ToLower(strings.Fields(candidate)[0])
+	switch {
+	case query == name:
+		return 0, true
+	case strings.HasPrefix(name, query):
+		return 1, true
+	case strings.Contains(name, query):
+		return 2, true
+	case strings.HasPrefix(candidate, query):
+		return 3, true
+	case strings.Contains(candidate, query):
+		return 4, true
+	}
+	var queryIndex, gap int
+	for _, r := range candidate {
+		if queryIndex < len(query) && byte(r) == query[queryIndex] {
+			queryIndex++
+			continue
+		}
+		if queryIndex > 0 {
+			gap++
+		}
+	}
+	if queryIndex == len(query) {
+		return 5 + gap, true
+	}
+	return 0, false
+}
+
+func primaryCommandCatalog(commands []commandSuggestion) []commandSuggestion {
+	primary := map[string]bool{}
+	for _, name := range []string{
+		"home", "help", "summary", "index-all", "k8s-nodes", "vms", "disks", "snaps", "firewalls", "clusters", "db", "nets", "storage", "hosts",
+		"find", "find-vms", "find-hosts", "find-disks", "find-snaps", "find-dbs", "find-k8s", "find-networks", "find-subnets", "find-firewalls", "find-storage", "find-all",
+		"settings", "logs", "login", "profiles", "azure-profiles", "add-provider", "add-host", "discover", "ctx", "index", "index-db", "index-storage", "export-public-endpoints", "quit",
+	} {
+		primary[name] = true
+	}
+	filtered := make([]commandSuggestion, 0, len(primary))
+	for _, command := range commands {
+		if primary[command.Value] {
+			filtered = append(filtered, command)
+		}
+	}
+	return filtered
+}
+
+func commandCatalog() []commandSuggestion {
+	return []commandSuggestion{
+		{"home", "Open the dashboard"}, {"dashboard", "Open the dashboard"}, {"dash", "Open the dashboard"},
+		{"help", "Open the keyboard and feature guide"}, {"shortcuts", "Open the keyboard and feature guide"}, {"keys", "Open the keyboard and feature guide"}, {"?", "Open the keyboard and feature guide"},
+		{"vms", "Virtual machines"}, {"ec2", "Virtual machines"}, {"instances", "Virtual machines"},
+		{"disks", "Disks and volumes"}, {"volumes", "Disks and volumes"}, {"ebs", "Disks and volumes"},
+		{"snaps", "Snapshots"}, {"snapshots", "Snapshots"}, {"firewalls", "Firewalls and security groups"}, {"fw", "Firewalls and security groups"}, {"sg", "Firewalls and security groups"},
+		{"clusters", "Kubernetes clusters"}, {"eks", "Kubernetes clusters"}, {"gke", "Kubernetes clusters"}, {"aks", "Kubernetes clusters"},
+		{"db", "Databases"}, {"dbs", "Databases"}, {"databases", "Databases"}, {"rds", "Databases"}, {"sql", "Databases"},
+		{"nets", "Networks and subnets"}, {"networks", "Networks and subnets"}, {"vpc", "Networks and subnets"},
+		{"storage", "Buckets and object storage"}, {"buckets", "Buckets and object storage"}, {"bucket", "Buckets and object storage"}, {"s3", "Buckets and object storage"}, {"blob", "Buckets and object storage"},
+		{"hosts", "Manual hosts"}, {"host", "Manual hosts"}, {"manual-hosts", "Manual hosts"},
+		{"find", "Search VMs by default; add a query"}, {"search", "Search VMs by default; add a query"}, {"find-all", "Search all indexed resources"}, {"find-resources", "Search all indexed resources"},
+		{"find-vms", "Search virtual machines"}, {"find-vm", "Search virtual machines"}, {"find-hosts", "Search hosts"}, {"find-host", "Search hosts"},
+		{"find-disks", "Search disks"}, {"find-disk", "Search disks"}, {"find-snaps", "Search snapshots"}, {"find-snap", "Search snapshots"}, {"find-snapshots", "Search snapshots"}, {"find-snapshot", "Search snapshots"},
+		{"find-dbs", "Search databases"}, {"find-db", "Search databases"}, {"find-databases", "Search databases"}, {"find-database", "Search databases"},
+		{"find-k8s", "Search Kubernetes clusters"}, {"find-clusters", "Search Kubernetes clusters"}, {"find-cluster", "Search Kubernetes clusters"}, {"find-kubernetes", "Search Kubernetes clusters"},
+		{"find-networks", "Search networks"}, {"find-network", "Search networks"}, {"find-vpcs", "Search networks"}, {"find-vpc", "Search networks"}, {"find-vnets", "Search networks"}, {"find-vnet", "Search networks"},
+		{"find-subnets", "Search subnets"}, {"find-subnet", "Search subnets"}, {"find-firewalls", "Search firewall groups"}, {"find-firewall", "Search firewall groups"}, {"find-sgs", "Search firewall groups"}, {"find-sg", "Search firewall groups"}, {"find-security-groups", "Search firewall groups"}, {"find-security-group", "Search firewall groups"},
+		{"find-storage", "Search storage buckets"}, {"find-buckets", "Search storage buckets"}, {"find-bucket", "Search storage buckets"},
+		{"settings", "Open settings"}, {"set", "Open settings"}, {"prefs", "Open settings"}, {"preferences", "Open settings"},
+		{"logs", "View application logs"}, {"log", "View application logs"}, {"tail-log", "View application logs"}, {"tail-logs", "View application logs"},
+		{"login", "Sign in with a provider CLI"}, {"auth", "Sign in with a provider CLI"}, {"provider-login", "Sign in with a provider CLI"}, {"cli-login", "Sign in with a provider CLI"},
+		{"profiles", "Manage profiles and contexts"}, {"profile", "Manage profiles and contexts"}, {"contexts", "Manage profiles and contexts"}, {"creds", "Manage profiles and contexts"}, {"credentials", "Manage profiles and contexts"},
+		{"azure-profiles", "Import Azure subscriptions"}, {"azure-contexts", "Import Azure subscriptions"}, {"azure-subscriptions", "Import Azure subscriptions"}, {"import-azure", "Import Azure subscriptions"},
+		{"add-provider", "Add a cloud provider context"}, {"provider", "Add a cloud provider context"}, {"providers", "Add a cloud provider context"}, {"add-profile", "Add a cloud provider context"}, {"add-context", "Add a cloud provider context"},
+		{"add-host", "Add a manual host"}, {"host-add", "Add a manual host"}, {"manual-host", "Add a manual host"},
+		{"discover", "Scan local CLIs for cloud contexts"}, {"discover-contexts", "Scan local CLIs for cloud contexts"}, {"scan-contexts", "Scan local CLIs for cloud contexts"},
+		{"ctx", "Switch to an account or region"}, {"context", "Switch to an account or region"}, {"project", "Switch to an account or region"}, {"account", "Switch to an account or region"},
+		{"summary", "Refresh dashboard summary counts"}, {"refresh-dashboard", "Refresh dashboard summary counts"}, {"dashboard-refresh", "Refresh dashboard summary counts"},
+		{"index", "Refresh the VM index"}, {"refresh-index", "Refresh the VM index"}, {"reindex", "Refresh the VM index"},
+		{"index-db", "Refresh the database index"}, {"index-dbs", "Refresh the database index"}, {"index-databases", "Refresh the database index"},
+		{"index-storage", "Refresh the storage index"}, {"refresh-storage", "Refresh the storage index"}, {"index-buckets", "Refresh the storage index"}, {"refresh-buckets", "Refresh the storage index"},
+		{"index-all", "Refresh all supported indexes"}, {"refresh-all", "Refresh all supported indexes"}, {"reindex-all", "Refresh all supported indexes"},
+		{"export-public-endpoints", "Export known public endpoints to CSV"}, {"export-endpoints", "Export known public endpoints to CSV"}, {"export-ips", "Export known public endpoints to CSV"}, {"export-domains", "Export known public endpoints to CSV"},
+		{"k8s-nodes", "Toggle Kubernetes worker nodes"}, {"kubernetes-nodes", "Toggle Kubernetes worker nodes"},
+		{"quit", "Exit CloudManager"}, {"exit", "Exit CloudManager"}, {"q", "Exit CloudManager"},
+	}
 }
 
 func (a App) backendMode() string {
@@ -5494,93 +6001,104 @@ func (a App) helpContent() string {
 		}
 	}
 	sections = append(sections,
-		helpSection{title: "Everywhere", lines: []string{
-			"?: Help",
-			"F1: Help",
-			"1-9: Resource tabs",
-			"↑/↓ or k/j: Move",
-			"Enter: Select or open action menu",
-			"Esc: Back or close panel",
-			"q: Quit when at the top level",
+		helpSection{title: "Keyboard", lines: []string{
+			"?: Help and command guide",
+			":: Open command bar",
+			"1-9: Switch resource tab",
+			"↑/↓ or k/j: Move through lists",
+			"Enter: Open selection or action menu",
+			"Esc: Go back or close panel",
 			"Tab: Switch sidebar/main focus",
-			"b: Toggle sidebar",
+			"b: Show or hide sidebar",
 			"H: Home dashboard",
-			"K: Toggle Kubernetes worker nodes",
-			"g: Find resources",
+			"g: Search resources",
 			",: Settings",
-			"L: Logs",
-			":logs: Open application logs",
-			"B: Toggle CLI/SDK backend",
-			":: Command bar",
+			"L: Application logs",
+			"B: Switch CLI/SDK backend",
+			"K: Toggle Kubernetes worker nodes",
 		}},
-		helpSection{title: "Help", lines: []string{
-			"/: Filter shortcuts",
-			"Enter: Keep filter and return to scrolling",
-			"Esc: Clear filter, then close help",
-		}},
-		helpSection{title: "Resource Lists", lines: []string{
-			"/: Filter current list",
-			"r: Refresh current view",
-			"←/→: Pan wide tables",
+		helpSection{title: "Tables", lines: []string{
+			"/: Filter the current list",
+			"r: Refresh the current view",
+			"←/→: Pan across wide tables",
 			"↑ at first row: Focus column headers",
-			"←/→ on headers: Choose column",
-			"Enter on header: Sort or reverse sort",
-			"C: Configure visible columns",
-			"t: CloudManager tag, where supported",
-		}},
-		helpSection{title: "VMs", lines: []string{
-			"s: SSH/access picker",
-			"d: Describe",
-			"c: Cost/details copy when detail pane is open",
-			"f: FinOps actions",
-		}},
-		helpSection{title: "Firewalls", lines: []string{
-			"Enter: Open firewall actions",
-			"a: Add rule in rule view",
-			"i: Add current public IP in rule view",
-			"e: Edit rule in rule view",
-			"ctrl+d: Delete rule in rule view",
-		}},
-		helpSection{title: "Profiles And Contexts", lines: []string{
-			":login: Provider CLI login",
-			":discover: Scan local cloud CLIs for contexts",
-			":creds: Manage profiles/contexts",
-			":add-provider: Add a managed provider context",
-			":add-host: Add a manual SSH/RDP host",
-			":ctx <name>: Switch context",
-		}},
-		helpSection{title: "Find And Index", lines: []string{
-			":find-vms, :find-dbs, :find-k8s, :find-storage, :find-hosts, :find-all",
-			":index: Refresh VM index",
-			":index-db: Refresh database index",
-			":index-storage: Refresh storage index",
-			":index-all: Refresh all supported resource indexes",
-			":summary: Refresh dashboard summaries",
-			":export-public-endpoints [path]: Export known indexed public endpoints",
-		}},
-		helpSection{title: "Tab Map", lines: []string{
-			"1 VMs, 2 Disks, 3 Snapshots, 4 Firewalls, 5 Clusters",
-			"6 Databases, 7 Networks, 8 Storage, 9 Hosts",
+			"←/→ on headers: Choose a column",
+			"Enter on header: Sort by that column",
+			"C: Choose visible columns",
+			"t: Add CloudManager tags where supported",
 		}},
 	)
+	sections = append(sections, commandHelpSections()...)
 
-	var b strings.Builder
 	query := strings.ToLower(strings.TrimSpace(a.helpSearchInput.Value()))
 	matches := 0
+	filteredSections := make([]helpSection, 0, len(sections))
 	for _, section := range sections {
 		filtered := filteredHelpLines(section, query)
 		if len(filtered) == 0 {
 			continue
 		}
 		matches += len(filtered)
-		writeHelpSection(&b, section.title, filtered)
+		filteredSections = append(filteredSections, helpSection{title: section.title, lines: filtered})
 	}
-	if b.Len() == 0 {
-		b.WriteString(fmt.Sprintf("No shortcuts match %q.", a.helpSearchInput.Value()))
-	} else if query != "" {
-		b.WriteString(fmt.Sprintf("\n\n%d match(es) for %q.", matches, a.helpSearchInput.Value()))
+	if len(filteredSections) == 0 {
+		return lipgloss.NewStyle().Width(a.helpView.Width).Foreground(Amber).Render(fmt.Sprintf("No guide entries match %q. Try a shorter search.", a.helpSearchInput.Value()))
 	}
-	return lipgloss.NewStyle().Width(a.helpView.Width).Render(strings.TrimSpace(b.String()))
+	width := a.helpView.Width
+	if width < 1 {
+		width = a.fullScreenContentWidth() - 2
+	}
+	if width >= 96 {
+		columnWidth := (width - 5) / 2
+		left, right := balanceHelpSections(filteredSections, columnWidth)
+		leftText := formatHelpSections(left, columnWidth)
+		rightText := formatHelpSections(right, columnWidth)
+		content := lipgloss.JoinHorizontal(lipgloss.Top,
+			lipgloss.NewStyle().Width(columnWidth).Render(leftText),
+			lipgloss.NewStyle().Foreground(lipgloss.Color("238")).Padding(0, 1).Render("│"),
+			lipgloss.NewStyle().Width(width-columnWidth-3).Render(rightText),
+		)
+		if query != "" {
+			content += "\n" + lipgloss.NewStyle().Foreground(Subtle).Render(fmt.Sprintf("%d entries match %q", matches, a.helpSearchInput.Value()))
+		}
+		return content
+	}
+	content := formatHelpSections(filteredSections, width)
+	if query != "" {
+		content += "\n" + lipgloss.NewStyle().Foreground(Subtle).Render(fmt.Sprintf("%d entries match %q", matches, a.helpSearchInput.Value()))
+	}
+	return lipgloss.NewStyle().Width(width).Render(content)
+}
+
+func balanceHelpSections(sections []helpSection, width int) ([]helpSection, []helpSection) {
+	left, right := []helpSection{}, []helpSection{}
+	leftHeight, rightHeight := 0, 0
+	for _, section := range sections {
+		height := len(section.lines) + 2
+		if width > 0 {
+			for _, line := range section.lines {
+				if lipgloss.Width(line) > width-30 {
+					height++
+				}
+			}
+		}
+		if leftHeight <= rightHeight {
+			left = append(left, section)
+			leftHeight += height
+		} else {
+			right = append(right, section)
+			rightHeight += height
+		}
+	}
+	return left, right
+}
+
+func formatHelpSections(sections []helpSection, width int) string {
+	var b strings.Builder
+	for _, section := range sections {
+		writeHelpSection(&b, section.title, section.lines, width)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func filteredHelpLines(section helpSection, query string) []string {
@@ -5599,17 +6117,99 @@ func filteredHelpLines(section helpSection, query string) []string {
 	return lines
 }
 
-func writeHelpSection(b *strings.Builder, title string, lines []string) {
+func commandHelpSections() []helpSection {
+	groups := map[string][]string{
+		"Browse resources":    {"home", "vms", "disks", "snaps", "firewalls", "clusters", "db", "nets", "storage", "hosts"},
+		"Find resources":      {"find", "find-vms", "find-hosts", "find-disks", "find-snaps", "find-dbs", "find-k8s", "find-networks", "find-subnets", "find-firewalls", "find-storage", "find-all"},
+		"Accounts & access":   {"login", "profiles", "azure-profiles", "add-provider", "add-host", "discover", "ctx"},
+		"Inventory & reports": {"summary", "index", "index-db", "index-storage", "index-all", "export-public-endpoints", "k8s-nodes", "settings", "logs", "help", "quit"},
+	}
+	byName := map[string]string{}
+	for _, command := range primaryCommandCatalog(commandCatalog()) {
+		byName[command.Value] = command.Description
+	}
+	titles := []string{"Browse resources", "Find resources", "Accounts & access", "Inventory & reports"}
+	sections := make([]helpSection, 0, len(titles))
+	for _, title := range titles {
+		lines := make([]string, 0, len(groups[title]))
+		for _, name := range groups[title] {
+			if description, ok := byName[name]; ok {
+				lines = append(lines, ":"+name+": "+description)
+			}
+		}
+		sections = append(sections, helpSection{title: title, lines: lines})
+	}
+	return sections
+}
+
+func writeHelpSection(b *strings.Builder, title string, lines []string, width int) {
 	if b.Len() > 0 {
 		b.WriteString("\n\n")
 	}
-	b.WriteString(title)
-	b.WriteString("\n")
-	for _, line := range lines {
-		b.WriteString("  ")
-		b.WriteString(line)
-		b.WriteString("\n")
+	color := "81"
+	switch title {
+	case "Browse resources", "Keyboard":
+		color = "81"
+	case "Find resources", "Tables":
+		color = "114"
+	case "Inventory & reports":
+		color = "215"
+	case "Accounts & access":
+		color = "183"
+	case "Current View":
+		color = "220"
 	}
+	innerWidth := width - 4
+	if innerWidth < 20 {
+		innerWidth = 20
+	}
+	keyWidth := 0
+	for _, line := range lines {
+		if key, _, ok := strings.Cut(line, ": "); ok && lipgloss.Width(key) > keyWidth {
+			keyWidth = lipgloss.Width(key)
+		}
+	}
+	if keyWidth > 26 {
+		keyWidth = 26
+	}
+	if keyWidth == 0 {
+		keyWidth = 1
+	}
+	if keyWidth+2 > innerWidth/2 {
+		keyWidth = innerWidth/2 - 2
+	}
+	if keyWidth < 10 {
+		keyWidth = min(10, innerWidth/2-2)
+	}
+	if keyWidth < 1 {
+		keyWidth = 1
+	}
+	rows := make([]string, 0, len(lines)+1)
+	rows = append(rows, lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Bold(true).Render("◆ "+title))
+	for _, line := range lines {
+		if key, detail, ok := strings.Cut(line, ": "); ok {
+			keyStyle := lipgloss.NewStyle().Width(keyWidth).Foreground(lipgloss.Color("117")).Bold(true)
+			detailWidth := innerWidth - keyWidth - 1
+			if detailWidth < 8 {
+				detailWidth = 8
+			}
+			row := lipgloss.JoinHorizontal(lipgloss.Top,
+				keyStyle.Render(key),
+				lipgloss.NewStyle().Width(detailWidth).Foreground(lipgloss.Color("252")).Render(detail),
+			)
+			rows = append(rows, row)
+		} else {
+			rows = append(rows, lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Render("• "+line))
+		}
+	}
+	cardWidth := width
+	if cardWidth < 24 {
+		cardWidth = 24
+	}
+	card := lipgloss.NewStyle().Width(cardWidth-2).Padding(0, 1).
+		Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color(color)).
+		Render(lipgloss.JoinVertical(lipgloss.Left, rows...))
+	b.WriteString(card)
 }
 
 func (a App) handleConfigKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

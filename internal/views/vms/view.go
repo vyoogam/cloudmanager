@@ -754,7 +754,11 @@ func (v *VMsView) Render() string {
 	case paneDescribe:
 		return v.renderWithActionProgress(v.descView.View())
 	case paneActions:
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if vm, ok := v.selectedVM(); ok {
+			consoleURL = core.VMConsoleURL(v.activeCtx, vm)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		body := lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().MaxWidth(v.width-55).Render(tableContent), overlay)
 		return v.renderWithActionProgress(lipgloss.JoinVertical(lipgloss.Left, header, "", body))
 	case paneAccess:
@@ -1824,6 +1828,26 @@ func (v *VMsView) selectedAccessMethod() (core.AccessMethod, bool) {
 		return core.AccessMethod{}, false
 	}
 	return accessItem.method, true
+}
+
+func (v *VMsView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleVMs)}
+	if entry, ok := v.vmCache[v.activeCtx.CacheKey()]; ok {
+		info.RefreshedAt = entry.timestamp
+	}
+	if item, ok := v.selectedVM(); ok {
+		info.Selected = firstFooterLabel(item.Name, item.ID)
+	}
+	return info
+}
+
+func firstFooterLabel(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func (v *VMsView) setAccessItems(methods []core.AccessMethod) {

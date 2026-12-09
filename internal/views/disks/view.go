@@ -440,7 +440,11 @@ func (v *DisksView) Render() string {
 	case paneDescribe:
 		return ui.ClampToWindow(v.descView.View(), v.width, v.height)
 	case paneActions:
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if disk, ok := v.selectedDisk(); ok {
+			consoleURL = core.DiskConsoleURL(v.activeCtx, disk)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		bodyWithOverlay := lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay, lipgloss.WithWhitespaceChars(" "))
 		return ui.ClampToWindow(lipgloss.JoinVertical(lipgloss.Left, header, "", bodyWithOverlay), v.width, v.height)
 	case paneConfirm:
@@ -828,6 +832,20 @@ func (v *DisksView) selectedDisk() (core.Disk, bool) {
 		return core.Disk{}, false
 	}
 	return v.visibleDisks[cursor], true
+}
+
+func (v *DisksView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleDisks)}
+	if entry, ok := v.diskCache[v.activeCtx.CacheKey()]; ok {
+		info.RefreshedAt = entry.timestamp
+	}
+	if item, ok := v.selectedDisk(); ok {
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
 }
 
 func filterDisks(disks []core.Disk, query string) []core.Disk {

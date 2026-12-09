@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"time"
+
+	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/vyoogam/cloudmanager/internal/core"
@@ -29,6 +32,48 @@ type View interface {
 
 	// IsInputActive returns true if the view is currently capturing text input.
 	IsInputActive() bool
+}
+
+// FooterInfoProvider exposes optional resource-list context for the app footer.
+type FooterInfoProvider interface {
+	FooterInfo() FooterInfo
+}
+
+type FooterInfo struct {
+	Count       int
+	Selected    string
+	RefreshedAt time.Time
+}
+
+type titledAction interface{ Title() string }
+
+// RenderActionMenu hides Open Console when the selected item has no valid deep link.
+func RenderActionMenu(model *list.Model, consoleURL string) string {
+	if model == nil || consoleURL != "" {
+		if model == nil {
+			return ""
+		}
+		return model.View()
+	}
+	original := model.Items()
+	originalIndex := model.Index()
+	filtered := make([]list.Item, 0, len(original))
+	selected := 0
+	for index, item := range original {
+		if titled, ok := item.(titledAction); ok && titled.Title() == "Open Console" {
+			continue
+		}
+		if index < originalIndex {
+			selected++
+		}
+		filtered = append(filtered, item)
+	}
+	_ = model.SetItems(filtered)
+	model.Select(selected)
+	view := model.View()
+	_ = model.SetItems(original)
+	model.Select(originalIndex)
+	return view
 }
 
 // PushViewMsg is returned by a View when it wants to drill down into a child view.

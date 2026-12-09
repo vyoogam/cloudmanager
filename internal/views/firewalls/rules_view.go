@@ -310,7 +310,11 @@ func (v *RulesView) Render() string {
 	}
 
 	if v.activePane == paneActions {
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		if rule, ok := v.selectedRule(); ok {
+			consoleURL = core.FirewallRuleConsoleURL(v.activeCtx, rule)
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		body := lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().MaxWidth(v.width-55).Render(ui.ColorizeOperationalStates(v.rules.View())), overlay)
 		return ui.ClampToWindow(lipgloss.JoinVertical(lipgloss.Left, header, "", body), v.width, v.height)
 	}

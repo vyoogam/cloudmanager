@@ -6,6 +6,8 @@
 - `Features/*` adds features, `fixes/*` fixes bugs, and `dev/*` covers other development.
   These are short-lived PR branches targeting `release/stable`; names are case-sensitive.
 - `vX.Y.Z` tags identify exact versions. Never move published tags.
+- Display names add a nickname to selected versions (for example, `v1.0.3-Snickers`);
+  the nickname is presentation metadata and does not change the semver tag.
 - `gh-pages` is reserved for public documentation.
 - GitHub `origin` is the release authority; GitLab is an optional mirror.
 
@@ -52,6 +54,15 @@ Preserve the existing administrator policy. Formula PRs use the same checks and 
 6. Verify the downloaded binary/version and installer. Merge the generated
    Homebrew formula PR. Delete the short-lived work branch.
 
+If publishing fails after the tag was pushed, run **Retry Go Module Release**
+from `release/stable` with that same version. It checks out the immutable tag,
+reruns validation and CI, and publishes without creating or moving a tag.
+
+The TUI checks GitHub for a newer stable release at startup and asks before
+updating. It verifies release checksums before replacing a standalone binary;
+Homebrew installations use `brew upgrade cloudmanager` and require the formula
+PR for that release to have been merged.
+
 The workflow serializes release attempts. New tags must use the current trunk
 tip. Retries must use the same commit, still present in trunk history; use
 **Re-run jobs** on the original workflow run when trunk has advanced. Older
@@ -60,7 +71,10 @@ stable versions are rejected. A failure never grants permission to move a tag.
 ## Recovery
 
 - **No tag yet:** fix the failed validation/build and rerun.
-- **Tag exists, no published release:** rerun only for the exact tagged commit.
+- **Tag exists, no release:** use **Retry Go Module Release** with the existing
+  version; it validates the tag and retries artifact publication.
+- **Tag exists, no published release:** run the retry workflow for that exact
+  tag. Never move the tag.
 - **Draft with partial assets:** inspect the draft; the automated validator stops
   for manual recovery rather than overwriting existing files.
 - **Already published:** fix the problem in a new patch release. The validator

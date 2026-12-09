@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/table"
@@ -88,6 +89,7 @@ type NetworksView struct {
 	subnetSortAsc  bool
 	sortHeader     ui.HeaderSortState
 	subnetHeader   ui.HeaderSortState
+	lastUpdated    time.Time
 }
 
 func New(cfg *config.AppConfig) *NetworksView {
@@ -292,6 +294,7 @@ func (v *NetworksView) Update(msg tea.Msg) (ui.View, tea.Cmd) {
 		if msg.err != nil {
 			v.networkData = nil
 		} else {
+			v.lastUpdated = time.Now()
 			v.networkData = msg.networks
 			v.syncVisibleRows()
 		}
@@ -363,10 +366,20 @@ func (v *NetworksView) Render() string {
 
 	switch v.activePane {
 	case paneActions:
-		overlay := ui.OverlayStyle.Render(v.actions.View())
+		consoleURL := ""
+		idx := v.networks.Cursor()
+		if idx >= 0 && idx < len(v.visibleRows) {
+			consoleURL = core.NetworkConsoleURL(v.activeCtx, v.visibleRows[idx])
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.actions, consoleURL))
 		return ui.ClampToWindow(lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay, lipgloss.WithWhitespaceChars(" ")), v.width, v.height)
 	case paneSubnetActions:
-		overlay := ui.OverlayStyle.Render(v.subnetActions.View())
+		consoleURL := ""
+		idx := v.subnets.Cursor()
+		if idx >= 0 && idx < len(v.visibleSubnets) {
+			consoleURL = core.SubnetConsoleURL(v.activeCtx, v.visibleSubnets[idx])
+		}
+		overlay := ui.OverlayStyle.Render(ui.RenderActionMenu(&v.subnetActions, consoleURL))
 		return ui.ClampToWindow(lipgloss.Place(v.width, v.height-6, lipgloss.Center, lipgloss.Center, overlay, lipgloss.WithWhitespaceChars(" ")), v.width, v.height)
 	case paneDescribe:
 		return ui.ClampToWindow(v.descView.View(), v.width, v.height)
@@ -514,6 +527,19 @@ func (v *NetworksView) handleNetworkAction() (ui.View, tea.Cmd) {
 		return v.openConsole(core.NetworkConsoleURL(v.activeCtx, net))
 	}
 	return v, nil
+}
+
+func (v *NetworksView) FooterInfo() ui.FooterInfo {
+	info := ui.FooterInfo{Count: len(v.visibleRows), RefreshedAt: v.lastUpdated}
+	idx := v.networks.Cursor()
+	if idx >= 0 && idx < len(v.visibleRows) {
+		item := v.visibleRows[idx]
+		info.Selected = strings.TrimSpace(item.Name)
+		if info.Selected == "" {
+			info.Selected = strings.TrimSpace(item.ID)
+		}
+	}
+	return info
 }
 
 func (v *NetworksView) handleSubnetAction() (ui.View, tea.Cmd) {

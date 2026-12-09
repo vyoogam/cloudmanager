@@ -117,6 +117,9 @@ func BuildContextTree(contexts []core.CloudContext) []*TreeNode {
 			groupKey = ctx.AccountName
 		}
 		groupName := ctx.DisplayName()
+		if accountID := strings.TrimSpace(ctx.AccountID); accountID != "" && !strings.Contains(groupName, accountID) {
+			groupName = fmt.Sprintf("%s [%s]", groupName, accountID)
+		}
 
 		accountID := ctx.Provider + "-" + groupKey
 		var aNode *TreeNode

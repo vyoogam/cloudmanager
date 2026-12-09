@@ -146,6 +146,7 @@ type AppConfig struct {
 	HideKubernetesNodes      bool                  `mapstructure:"hide_kubernetes_nodes" json:"hide_kubernetes_nodes"`
 	DashboardWidgets         []string              `mapstructure:"dashboard_widgets" json:"dashboard_widgets"`
 	DashboardTheme           string                `mapstructure:"dashboard_theme" json:"dashboard_theme"`
+	FooterStatusItems        []string              `mapstructure:"footer_status_items" json:"footer_status_items"`
 }
 
 // DefaultVMColumns is the default set of visible VM table columns.
@@ -346,6 +347,9 @@ func Load() AppConfig {
 	cfg.PrefetchResources = normalizeResourceList(cfg.PrefetchResources)
 	cfg.DashboardWidgets = SanitizeDashboardWidgets(cfg.DashboardWidgets)
 	cfg.DashboardTheme = SanitizeDashboardTheme(cfg.DashboardTheme)
+	if cfg.FooterStatusItems == nil {
+		cfg.FooterStatusItems = []string{"view", "count", "selection", "refresh", "status", "shortcuts"}
+	}
 	if cfg.PrefetchConcurrency <= 0 {
 		cfg.PrefetchConcurrency = 4
 	}
@@ -373,6 +377,7 @@ func Save(cfg AppConfig) error {
 	cfg.PrefetchResources = normalizeResourceList(cfg.PrefetchResources)
 	cfg.DashboardWidgets = SanitizeDashboardWidgets(cfg.DashboardWidgets)
 	cfg.DashboardTheme = SanitizeDashboardTheme(cfg.DashboardTheme)
+	cfg.FooterStatusItems = SanitizeFooterStatusItems(cfg.FooterStatusItems)
 	if cfg.PrefetchConcurrency <= 0 {
 		cfg.PrefetchConcurrency = 4
 	}
@@ -384,6 +389,7 @@ func Save(cfg AppConfig) error {
 	}
 	viper.Set("backend", cfg.Backend)
 	viper.Set("current_context", strings.TrimSpace(cfg.CurrentContext))
+	viper.Set("footer_status_items", cfg.FooterStatusItems)
 	viper.Set("cloud_contexts", cfg.CloudContexts)
 	for i := range cfg.ManualHosts {
 		cfg.ManualHosts[i] = SanitizeManualHost(cfg.ManualHosts[i])
@@ -1001,6 +1007,20 @@ func SanitizeDashboardTheme(theme string) string {
 	default:
 		return "btop"
 	}
+}
+
+func SanitizeFooterStatusItems(items []string) []string {
+	allowed := map[string]bool{"view": true, "count": true, "selection": true, "refresh": true, "status": true, "shortcuts": true}
+	seen := map[string]bool{}
+	clean := make([]string, 0, len(items))
+	for _, item := range items {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if allowed[item] && !seen[item] {
+			seen[item] = true
+			clean = append(clean, item)
+		}
+	}
+	return clean
 }
 
 // IsGCPProjectSelected checks if a given project ID is in the config's selected list.
