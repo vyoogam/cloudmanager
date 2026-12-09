@@ -1,5 +1,23 @@
 # LOG
 
+## 2026-12-09 — v1.0.3 published; PR queue cleared
+
+- Merged PR #36 with the release retry workflow and limited GoReleaser to two
+  concurrent tasks. Its CI passed.
+- The retry workflow validated the immutable `v1.0.3` tag, passed `make ci`, and
+  published all Linux/macOS archives, packages, and checksums. GoReleaser then
+  failed only when GitHub blocked `GITHUB_TOKEN` from opening the Homebrew PR.
+- Opened and merged the generated formula branch as PR #37. Merged all existing
+  Dependabot PRs (#24–33); rebased conflicting PR #26 onto stable and confirmed
+  its refreshed CI passed. No open PRs remain.
+- The local checkout is synced to `release/stable`; `./cloudmanager --version`
+  reports `v1.0.3-Snickers` from the published tag build.
+- Validation: CI passed for PRs #26, #36, and #37; release retry's validation
+  and build/test steps passed, and the GitHub release assets were verified.
+- Follow-up: the repository Actions setting that allows workflows to create
+  and approve PRs remains disabled; future formula PRs need manual creation
+  unless an administrator enables it.
+
 ## 2026-12-08 — Recover interrupted release publishing
 
 - User asked to fix the GitHub release workflow and merge the release PRs.
