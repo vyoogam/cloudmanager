@@ -5,12 +5,12 @@
 class Cloudmanager < Formula
   desc "Manage your cloud resources from the terminal."
   homepage "https://github.com/vyoogam/cloudmanager"
-  version "1.0.3"
+  version "1.0.4"
   license "MIT"
 
   on_macos do
-    url "https://github.com/vyoogam/cloudmanager/releases/download/v1.0.3/cloudmanager_Darwin_all.tar.gz"
-    sha256 "57d514ac5bc949f4f45ee9c65284b03d4a79179d0164cddf35764a9b0194b762"
+    url "https://github.com/vyoogam/cloudmanager/releases/download/v1.0.4/cloudmanager_Darwin_all.tar.gz"
+    sha256 "dc16ec0690b0190b9ab18c2833a3eaadbe157dc5638d25ecd176caa78cd81c2f"
 
     def install
       bin.install "cloudmanager"
@@ -19,15 +19,15 @@ class Cloudmanager < Formula
 
   on_linux do
     if Hardware::CPU.intel? and Hardware::CPU.is_64_bit?
-      url "https://github.com/vyoogam/cloudmanager/releases/download/v1.0.3/cloudmanager_Linux_x86_64.tar.gz"
-      sha256 "95183c46f4f732861e5575d597a9d94ba34bd78cf0493d8f628e7898c790101f"
+      url "https://github.com/vyoogam/cloudmanager/releases/download/v1.0.4/cloudmanager_Linux_x86_64.tar.gz"
+      sha256 "00e954924e230f94f8afa7a65e105d4d22d7c18b14ea1d456b424cd26db395b2"
       def install
         bin.install "cloudmanager"
       end
     end
     if Hardware::CPU.arm? and Hardware::CPU.is_64_bit?
-      url "https://github.com/vyoogam/cloudmanager/releases/download/v1.0.3/cloudmanager_Linux_arm64.tar.gz"
-      sha256 "9913549a00a8b5aefdf3b48ca830af1700ebe73374c17f45f794384137db3889"
+      url "https://github.com/vyoogam/cloudmanager/releases/download/v1.0.4/cloudmanager_Linux_arm64.tar.gz"
+      sha256 "7f3122f7500fb6231a934967ad70f0e8d46b23dc69061eaab8b81c415ea6ec3c"
       def install
         bin.install "cloudmanager"
       end
