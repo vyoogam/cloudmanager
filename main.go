@@ -12,6 +12,7 @@ import (
 
 	"github.com/vyoogam/cloudmanager/internal/config"
 	"github.com/vyoogam/cloudmanager/internal/logging"
+	"github.com/vyoogam/cloudmanager/internal/mcpserver"
 	"github.com/vyoogam/cloudmanager/internal/providers"
 	"github.com/vyoogam/cloudmanager/internal/release"
 	"github.com/vyoogam/cloudmanager/internal/smoke"
@@ -47,6 +48,13 @@ func main() {
 	}
 
 	cfg := config.Load()
+	if len(flag.Args()) > 0 && flag.Args()[0] == "mcp" {
+		if err := mcpserver.Run(cfg, release.DisplayVersion(Version)); err != nil {
+			fmt.Fprintf(os.Stderr, "cloudmanager mcp: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	if *configureFlag {
 		config.RunConfigureTUI()

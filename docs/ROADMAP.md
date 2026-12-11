@@ -203,7 +203,8 @@ Remaining build order:
 
 - Add a pluggable integration interface without bloating the core binary.
 - Candidate plugin types:
-  - MCP servers for tools/agents that need CloudManager inventory and actions.
+  - Expand the local, read-only MCP server for broader inventory and workflow
+    coverage. The first server and agent Skill are available now.
   - A2A/agent interfaces for incident workflows and triage assistants.
   - Local command adapters for Steampipe, CloudQuery, Cloudlist, Prowler.
   - Read-only inventory providers and action providers.

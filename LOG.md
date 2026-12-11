@@ -1,5 +1,34 @@
 # LOG
 
+## 2026-12-10 — Local MCP server and CloudManager Skill
+
+- User asked to add CloudManager for Claude/Codex-style agents. Added the
+  official Go MCP SDK and `cloudmanager mcp`, a local stdio server with
+  read-only context listing and paginated resource inventory for VMs, disks,
+  snapshots, firewalls, networks, subnets, clusters, databases, and storage.
+- Added `skills/cloudmanager/SKILL.md`, a Claude Code project skill link, and
+  `docs/AGENT_INTEGRATION.md` with MCP setup for Claude Code and Codex. Updated
+  the roadmap to track further MCP coverage as future work.
+- Credentials and mutation tools are not exposed. Inventory uses the existing
+  CloudManager config, backend, and native provider authentication.
+- Validation: `gofmt`; `GOCACHE=/private/tmp/cloudmanager-go-cache go build ./...`
+  passed. No tests run.
+- Remaining: end-to-end MCP client handshake and live provider reads were not
+  run. Additional tools (metrics, cost, recommendations, mutation workflows)
+  remain future work.
+
+## 2026-12-09 — Keep indexing progress visible in the footer
+
+- User reported that the footer marquee looked fine but indexing progress needed
+  priority at the lower-right, and the local binary still showed `vdev`.
+- Active VM prefetch progress now appears as a persistent, highlighted final
+  footer item, so it stays at the right edge while the regular marquee rotates.
+  Updated the static UI preview's sample version from `vdev` to `v1.0.3-dev`.
+- Rebuilt the local `cloudmanager` binary with `scripts/build-version` and
+  ldflags. It now reports `v1.0.3-dev.08d138e.dirty` instead of `vdev`.
+- Validation: `./cloudmanager --version`; `git diff --check`. No tests run.
+- Remaining: no known follow-up.
+
 ## 2026-12-09 — v1.0.3 published; PR queue cleared
 
 - Merged PR #36 with the release retry workflow and limited GoReleaser to two
