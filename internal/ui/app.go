@@ -1552,6 +1552,10 @@ func (a App) renderMainFooter() string {
 		parts = []string{version, modeLabel, "Update " + release.DisplayVersion(a.pendingUpdate.Version) + "? y/n"}
 	} else {
 		parts = append(parts, rotating, context)
+		if a.vmPrefetchTotal > 0 && a.vmPrefetchDone < a.vmPrefetchTotal {
+			indexing := fmt.Sprintf("Indexing VMs: %d/%d contexts", a.vmPrefetchDone, a.vmPrefetchTotal)
+			parts = append(parts, lipgloss.NewStyle().Foreground(lipgloss.Color("221")).Bold(true).Render(indexing))
+		}
 	}
 	return renderFooter(a.width, strings.Join(parts, separator))
 }
